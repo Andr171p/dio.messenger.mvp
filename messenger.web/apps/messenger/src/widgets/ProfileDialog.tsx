@@ -28,32 +28,29 @@ export function ProfileDialog({
   const { session } = useAuth();
   const { http, desk, db, accountKey } = useRuntime();
   const queries = useQueryClient();
-  const profile = useProfiles([initial.id]).get(initial.id) ?? initial;
+  const profile = useProfiles([initial.id], true).get(initial.id) ?? initial;
   const own = initial.id === session?.userId;
-  const ownProfile = useQuery({
-    queryKey: ["desk-own-profile", accountKey],
-    enabled: own && !!desk,
-    queryFn: async () => fromDesk(await desk!.get<DeskUser>("/api/v1/users/me")),
-  });
-  const displayed = own ? (ownProfile.data ?? profile) : profile;
   const company = useQuery({
-    queryKey: ["desk-company", accountKey, displayed.counterpartyId],
-    enabled: own && !!desk && !!displayed.counterpartyId,
+    queryKey: ["desk-company", accountKey, profile.counterpartyId],
+    enabled: own && !!desk && !!profile.counterpartyId,
     queryFn: () =>
       desk!.get<{ name: string }>(
-        `/api/v1/counterparties/${encodeURIComponent(displayed.counterpartyId!)}`,
+        `/api/v1/counterparties/${encodeURIComponent(profile.counterpartyId!)}`,
       ),
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  const name = userLabel(displayed);
+  const name = userLabel(profile);
 
-  function updatePhoto(updated: Profile) {
-    queries.setQueryData(["desk-profile", accountKey, initial.id], updated);
-    queries.setQueryData(["desk-own-profile", accountKey], updated);
-    void queries.invalidateQueries({ queryKey: ["directory"] });
-    void queries.invalidateQueries({ queryKey: ["directory-profiles"] });
+  async function updatePhoto(updated: Profile) {
+    const queryKey = ["desk-profile", accountKey, updated.id];
+    // Поздний ответ GET не должен восстановить фото после удаления или замены.
+    await queries.cancelQueries({ queryKey });
+    queries.setQueryData(queryKey, updated);
+    for (const key of ["directory", "directory-profiles", "add-chat-members"]) {
+      void queries.invalidateQueries({ queryKey: [key, accountKey] });
+    }
   }
 
   async function removePhoto() {
@@ -61,7 +58,7 @@ export function ProfileDialog({
     setBusy(true);
     setError("");
     try {
-      updatePhoto(
+      await updatePhoto(
         fromDesk(
           await desk.request<DeskUser>("/api/v1/users/me/avatar", { method: "DELETE" }),
         ),
@@ -74,8 +71,12 @@ export function ProfileDialog({
   }
 
   async function upload(file?: File) {
-    if (!file || !desk) return;
+    if (!file || !desk || busy) return;
     setError("");
+    if (file.type && !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Выберите JPEG, PNG или WebP.");
+      return;
+    }
     if (file.size > 5 * 1024 * 1024) {
       setError("Выберите фото размером до 5 МБ.");
       return;
@@ -90,7 +91,7 @@ export function ProfileDialog({
           body: form,
         }),
       );
-      updatePhoto(updated);
+      await updatePhoto(updated);
     } catch (error) {
       if (error instanceof HttpError && error.status === 413) {
         setError("Выберите фото размером до 5 МБ.");
@@ -121,11 +122,11 @@ export function ProfileDialog({
   return (
     <ChatDialog title={own ? "Мой профиль" : "Профиль"} onClose={onClose} busy={busy}>
       <div className={styles.hero}>
-        <Avatar name={name} src={photoUrl(displayed.avatarUrl)} size="lg" />
+        <Avatar name={name} src={photoUrl(profile.avatarUrl)} size="lg" />
         <h3>{name}</h3>
-        {displayed.username && <span>@{displayed.username}</span>}
-        {displayed.email && displayed.email !== name && <span>{displayed.email}</span>}
-        {own && displayed.counterpartyId && (
+        {profile.username && <span>@{profile.username}</span>}
+        {profile.email && profile.email !== name && <span>{profile.email}</span>}
+        {own && profile.counterpartyId && (
           <span>
             Контрагент ·{" "}
             {company.data?.name ?? (company.isPending ? "Загружаем…" : "Недоступен")}
@@ -145,14 +146,18 @@ export function ProfileDialog({
             }}
           />
           <Button
-            disabled={busy}
+            disabled={busy || !desk}
             loading={busy}
             onClick={() => fileInput.current?.click()}
           >
             Изменить фото
           </Button>
-          {displayed.avatarUrl && (
-            <Button variant="ghost" disabled={busy} onClick={() => void removePhoto()}>
+          {profile.avatarUrl && (
+            <Button
+              variant="ghost"
+              disabled={busy || !desk}
+              onClick={() => void removePhoto()}
+            >
               Удалить фото
             </Button>
           )}

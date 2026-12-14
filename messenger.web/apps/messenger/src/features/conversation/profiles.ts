@@ -1,5 +1,6 @@
 import type { Conversation, HttpClient, MessengerDatabase } from "@dio/messenger-core";
 import { useQueries } from "@tanstack/react-query";
+import { useAuth } from "../../app/providers/AuthProvider.js";
 import { useRuntime } from "../../app/providers/RuntimeProvider.js";
 import { getRuntimeConfig } from "../../app/runtimeConfig.js";
 import { useUiStore } from "../../stores/uiStore.js";
@@ -61,17 +62,25 @@ export function chatTitle(chat?: Conversation | null) {
   return chat?.kind === "direct" ? "Личный чат" : "Беседа";
 }
 
-export function useProfiles(ids: (string | undefined)[]) {
+export function useProfiles(ids: (string | undefined)[], refreshOnOpen = false) {
   const { desk, accountKey } = useRuntime();
+  const { session } = useAuth();
   const unique = [...new Set(ids.filter((id): id is string => !!id))];
   const results = useQueries({
     queries: unique.map((id) => ({
       queryKey: ["desk-profile", accountKey, id],
       enabled: !!desk,
-      staleTime: 120_000,
+      staleTime: refreshOnOpen ? 0 : 120_000,
+      refetchOnWindowFocus: id === session?.userId ? ("always" as const) : true,
       retry: false,
       queryFn: async () =>
-        fromDesk(await desk!.get<DeskUser>(`/api/v1/users/${encodeURIComponent(id)}`)),
+        fromDesk(
+          await desk!.get<DeskUser>(
+            id === session?.userId
+              ? "/api/v1/users/me"
+              : `/api/v1/users/${encodeURIComponent(id)}`,
+          ),
+        ),
     })),
   });
   return new Map(

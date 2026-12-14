@@ -209,7 +209,7 @@ export function ChatHeader() {
   const peer = peerId ? profiles.get(peerId) : undefined;
   const title =
     conversation?.kind === "direct" && peer ? userLabel(peer) : chatTitle(conversation);
-  const photo = photoUrl(peer?.avatarUrl ?? conversation?.avatarUrl);
+  const photo = photoUrl(peer ? peer.avatarUrl : conversation?.avatarUrl);
   async function leaveGroup() {
     if (!http || !conversationId || !session || removing) return;
     if (role === "owner" && (members.data?.length ?? 0) > 1) {
