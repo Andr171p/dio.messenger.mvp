@@ -27,6 +27,7 @@ from src.application.policies.repositories import ConversationPolicyRepository
 from src.domain.conversations import Conversation, ConversationType
 from src.domain.events import ConversationEvent
 from src.domain.memberships import ConversationMembership, MemberRole
+from src.domain.notifications.events import GroupInvitation
 from src.domain.policies import default_conversation_policy
 
 if TYPE_CHECKING:
@@ -71,6 +72,7 @@ def _resolve_add_role(requested: MemberRole) -> MemberRole:
 async def create_group_conversation(
     dto: CreateGroupConversationDTO,
     *,
+    outbox_store: OutboxStore,
     actor: AuthUser,
     conversation_repository: ConversationRepository,
     membership_repository: MembershipRepository,
@@ -118,6 +120,13 @@ async def create_group_conversation(
                 history_from_seq=1,
             )
         )
+
+        conversation.register_event(
+            GroupInvitation(
+                organization_id=organization_id, conversation_id=conversation.id, principal_id=member_id
+            )
+        )
+    await save_events_to_outbox(outbox_store, conversation)
 
     if policy_repository is not None:
         policy = default_conversation_policy(

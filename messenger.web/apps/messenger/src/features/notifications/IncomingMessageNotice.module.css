@@ -1,0 +1,24 @@
+.notice {
+  position: fixed;
+  z-index: 20;
+  inset-inline-end: var(--dio-space-3);
+  bottom: max(var(--dio-space-3), env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: var(--dio-space-2);
+  max-width: calc(100vw - 2 * var(--dio-space-3));
+  padding: var(--dio-space-3);
+  border: 1px solid var(--dio-border);
+  border-radius: var(--dio-radius-md);
+  background: var(--dio-surface);
+  color: var(--dio-text);
+  box-shadow: var(--dio-shadow-sm);
+}
+
+.notice p {
+  max-width: 20ch;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

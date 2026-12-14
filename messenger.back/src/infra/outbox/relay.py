@@ -26,11 +26,14 @@ from faststream.rabbit import RabbitBroker
 # Регистрация доменных событий в Event registry (deserialize_event в processor).
 from src.domain.memberships import events as _membership_events  # noqa: F401
 from src.domain.messages import events as _message_events  # noqa: F401
+from src.domain.notifications.events import GroupInvitation
 from src.domain.pins import events as _pin_events  # noqa: F401
 from src.domain.polls import events as _poll_events  # noqa: F401
 from src.domain.reactions import events as _reaction_events  # noqa: F401
 from src.domain.threads import events as _thread_events  # noqa: F401
 from src.infra.database.connection import create_database
+from src.infra.notifications.config import PushConfig
+from src.infra.notifications.queue import NOTIFICATION_EVENTS, NOTIFICATIONS_QUEUE
 from src.infra.outbox import OUTBOX_CHANNEL
 from src.infra.realtime.fanout import REALTIME_FANOUT_QUEUE
 
@@ -48,15 +51,15 @@ async def run_outbox_relay() -> None:
     rabbit_config = _rabbit_config()
     broker = RabbitBroker(rabbit_config.uri)
 
+    push_enabled = bool(PushConfig().public_key)
+
     async def publish(events: Sequence[Event]) -> None:
         for event in events:
-            await broker.publish(
-                {
-                    "eventType": event.event_type,
-                    "payload": serialize_event(event),
-                },
-                queue=REALTIME_FANOUT_QUEUE,
-            )
+            envelope = {"eventType": event.event_type, "payload": serialize_event(event)}
+            if not isinstance(event, GroupInvitation):
+                await broker.publish(envelope, queue=REALTIME_FANOUT_QUEUE)
+            if push_enabled and isinstance(event, NOTIFICATION_EVENTS):
+                await broker.publish(envelope, queue=NOTIFICATIONS_QUEUE, persist=True)
 
     @asynccontextmanager
     async def processor_factory() -> AsyncIterator[OutboxProcessor]:
@@ -69,6 +72,8 @@ async def run_outbox_relay() -> None:
             )
 
     await broker.start()
+    if push_enabled:
+        await broker.declare_queue(NOTIFICATIONS_QUEUE)
     logger.info("Outbox relay started (queue=%s)", REALTIME_FANOUT_QUEUE)
 
     try:

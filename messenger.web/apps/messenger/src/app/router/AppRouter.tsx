@@ -1,3 +1,4 @@
+import "../../features/notifications/target.js";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LoginPage } from "../../pages/LoginPage.js";
 import { useAuth } from "../providers/AuthProvider.js";

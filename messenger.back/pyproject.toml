@@ -7,11 +7,14 @@ dependencies = [
     "aiohttp>=3.14.5",
     "alembic>=1.16",
     "asyncpg>=0.31.0",
+    "cryptography>=50.0.2",
     "py-ddd-framework[s3,sqlalchemy,rabbit,redis]",
     "pydantic-settings>=2.15",
     "python-dotenv>=1.2.4",
+    "pywebpush>=2.0,<3",
     "redis>=5.0",
     "sqlalchemy[asyncio]>=2.0.54",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.35",
 ]
 

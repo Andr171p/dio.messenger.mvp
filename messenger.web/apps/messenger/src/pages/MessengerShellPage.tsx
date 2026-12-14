@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { useNotifications } from "../features/notifications/useNotifications.js";
+import { IncomingMessageNotice } from "../features/notifications/IncomingMessageNotice.js";
 import { MessengerLayout } from "../app/layouts/MessengerLayout.js";
 import { MessageComposer } from "../features/composer/MessageComposer.js";
 import { useUiStore } from "../stores/uiStore.js";
@@ -44,6 +46,8 @@ export function MessengerShellPage() {
   const contextOpen = useUiStore((s) => s.contextDrawerOpen);
   const mobilePane = useUiStore((s) => s.mobilePane);
   const searchOpen = useUiStore((s) => s.searchPanelOpen);
+  const activeConversation = chat && mobilePane === "chat" ? selected : null;
+  useNotifications(activeConversation);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -62,6 +66,7 @@ export function MessengerShellPage() {
 
   return (
     <>
+      <IncomingMessageNotice activeConversation={activeConversation} />
       {mentionProfileId && (
         <ProfileDialog
           key={mentionProfileId}

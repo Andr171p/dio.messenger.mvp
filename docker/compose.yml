@@ -64,6 +64,8 @@ services:
       MESSENGER_CORS_ORIGINS: ${PILOT_ORIGIN:?Set PILOT_ORIGIN}
       SRV_IAM_BASE_URL: ${SRV_IAM_BASE_URL:?Set SRV_IAM_BASE_URL}
       DIODESK_BASE_URL: ${DIODESK_BASE_URL:-${SRV_IAM_BASE_URL}}
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+      WEB_PUSH_ALLOW_PREVIEW: ${WEB_PUSH_ALLOW_PREVIEW:-false}
       FORWARDED_ALLOW_IPS: '*'
     depends_on:
       <<: [*postgres-ready, *migration-ready, *bucket-ready]
@@ -88,9 +90,30 @@ services:
     <<: *backend
     environment:
       <<: [*postgres-env, *rabbit-env]
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
     command: ["python", "-m", "src.infra.outbox.relay"]
     depends_on:
       <<: [*postgres-ready, *migration-ready]
+      rabbitmq:
+        condition: service_healthy
+
+  notification-worker:
+    <<: *backend
+    profiles: ["notifications"]
+    command: ["python", "-m", "src.infra.notifications.worker"]
+    environment:
+      <<: [*postgres-env, *rabbit-env]
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      WEB_PUSH_PUBLIC_KEY: ${WEB_PUSH_PUBLIC_KEY:-}
+      WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+      WEB_PUSH_ALLOW_PREVIEW: ${WEB_PUSH_ALLOW_PREVIEW:-false}
+    depends_on:
+      <<: [*postgres-ready, *migration-ready]
+      redis:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 

@@ -24,6 +24,7 @@ export interface SyncEngineOptions {
   accountKey: AccountKey;
   userId?: string;
   onAccessRevoked?: (conversationId: string) => void;
+  onIncomingMessage?: (conversationId: string, messageId: string) => void;
   http: HttpClient;
   wsBaseUrl: string;
 }
@@ -312,8 +313,36 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       }
     });
   };
-  const handleWsEvent = (event: ConversationEvent) =>
-    refreshConversation(event.conversationId, event.eventSeq);
+  const recentNotifications = new Set<string>();
+  const handleWsEvent = (event: ConversationEvent) => {
+    const { conversationId, eventSeq, payload } = event;
+    const messageId = payload.messageId;
+    if (
+      event.type !== "message.created" ||
+      typeof messageId !== "string" ||
+      payload.senderId === options.userId ||
+      !options.onIncomingMessage ||
+      recentNotifications.has(messageId)
+    ) {
+      refreshConversation(conversationId, eventSeq);
+      return;
+    }
+
+    recentNotifications.add(messageId);
+    if (recentNotifications.size > 128) {
+      const oldest = recentNotifications.values().next().value;
+      if (oldest) recentNotifications.delete(oldest);
+    }
+    void pullConversationUntilCaughtUp(conversationId, eventSeq)
+      .then(() => {
+        if (!stopped && !revoked.has(conversationId))
+          options.onIncomingMessage?.(conversationId, messageId);
+      })
+      .catch(() => {
+        recentNotifications.delete(messageId);
+        refreshConversation(conversationId, eventSeq);
+      });
+  };
 
   async function getConversationDirectory(): Promise<Map<string, ApiConversation>> {
     const list = await options.http.get<ApiConversation[]>("/v1/conversations");

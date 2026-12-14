@@ -6,6 +6,7 @@ from .conversations import ConversationMemberOrm, ConversationOrm
 from .itsm import ContextLinkOrm
 from .media import MediaAssetOrm, MediaObjectOrm, MessageMediaOrm
 from .messages import ConversationEventOrm, MessageOrm
+from .notifications import NotificationDeliveryOrm, NotificationPreferencesOrm, PushSubscriptionOrm
 from .pins import MessagePinOrm
 from .policies import ConversationPolicyOrm
 from .polls import PollOptionOrm, PollOrm, PollVoteOrm
@@ -28,9 +29,12 @@ __all__ = [
     "MessageOrm",
     "MessagePinOrm",
     "MessageReactionOrm",
+    "NotificationDeliveryOrm",
+    "NotificationPreferencesOrm",
     "OutboxMessageOrm",
     "PollOptionOrm",
     "PollOrm",
     "PollVoteOrm",
+    "PushSubscriptionOrm",
     "ScheduledMessageOrm",
 ]

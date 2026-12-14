@@ -5,6 +5,7 @@ import {
   useProfiles,
   userLabel,
 } from "../features/conversation/profiles.js";
+import { NotificationSettings } from "../features/notifications/NotificationSettings.js";
 import { ProfileDialog } from "./ProfileDialog.js";
 import { Avatar, Badge, Button, Icon } from "@dio/messenger-ui";
 import type { Conversation } from "@dio/messenger-core";
@@ -119,6 +120,7 @@ export function ConversationList({ compact = false }: { compact?: boolean }) {
         <div className={styles.titleRow}>
           <h2 className={styles.title}>DIO Chat</h2>
           <div className={styles.actions}>
+            <NotificationSettings />
             {session && (
               <Button
                 className={styles.mobileTheme}

@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, transformWithEsbuild } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,35 @@ export default defineConfig(({ command, mode }) => {
   return {
     plugins: [
       react(),
+      {
+        name: "messenger-notification-worker",
+        async buildStart() {
+          if (command !== "build") return;
+          const file = path.resolve(rootDir, "src/notifications-sw.ts");
+          this.addWatchFile(file);
+          const script = await transformWithEsbuild(readFileSync(file, "utf8"), file, {
+            format: "iife",
+            target: "es2022",
+          });
+          this.emitFile({
+            type: "asset",
+            fileName: "notifications-sw.js",
+            source: script.code,
+          });
+        },
+        async configureServer(server) {
+          const file = path.resolve(rootDir, "src/notifications-sw.ts");
+          server.middlewares.use("/notifications-sw.js", async (_request, response) => {
+            const script = await transformWithEsbuild(
+              readFileSync(file, "utf8"),
+              file,
+              { format: "iife" },
+            );
+            response.setHeader("Content-Type", "application/javascript");
+            response.end(script.code);
+          });
+        },
+      },
       VitePWA({
         registerType: "prompt",
         injectRegister: false,
@@ -48,9 +78,17 @@ export default defineConfig(({ command, mode }) => {
           background_color: "#222222",
           display: "standalone",
           start_url: "/",
+          icons: [
+            {
+              src: "/brand/dios-mark.png",
+              sizes: "1024x1024",
+              type: "image/png",
+            },
+          ],
         },
         workbox: {
           clientsClaim: true,
+          importScripts: ["/notifications-sw.js"],
           globPatterns: ["**/*.{js,css,html,ico,png,svg,jpg}"],
           navigateFallback: "/index.html",
           navigateFallbackDenylist: [
