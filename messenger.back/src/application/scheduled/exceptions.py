@@ -9,3 +9,8 @@ class ScheduledMessageNotFoundError(ApplicationError):
 class ScheduledMessageInvalidError(ApplicationError):
     error_code = "scheduled_message_invalid"
     status_code = 400
+
+
+class ScheduledMessageConflictError(ApplicationError):
+    error_code = "scheduled_message_conflict"
+    status_code = 409

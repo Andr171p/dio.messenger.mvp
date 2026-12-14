@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AudioWaveform } from "../../widgets/AudioWaveform.js";
 import { formatVoiceTime } from "../../widgets/formatVoiceTime.js";
+import { ScheduleButton, type ScheduleRequest } from "./ScheduleDialog.js";
 import styles from "./VoiceRecorder.module.css";
 
 function extension(mimeType: string) {
@@ -31,6 +32,7 @@ export function VoicePreview({
   onSubmit: (
     file: File,
     meta?: { durationMs: number; waveform: number[] },
+    later?: ScheduleRequest,
   ) => Promise<void>;
   actionSlot: RefObject<HTMLDivElement | null>;
 }) {
@@ -148,8 +150,8 @@ export function VoicePreview({
     requestAnimationFrame(() => trimButton.current?.querySelector("button")?.focus());
   }
 
-  async function send() {
-    if (sending || draft) return;
+  async function send(later?: ScheduleRequest) {
+    if (sending || draft) return false;
     resetPlayback();
     setSending(true);
     try {
@@ -162,12 +164,15 @@ export function VoicePreview({
           durationMs: Math.max(0, Math.round((applied.end - applied.start) * 1000)),
           waveform,
         },
+        later,
       );
+      return true;
     } catch (failure) {
       setError(
         failure instanceof Error ? failure.message : "Не удалось отправить голосовое.",
       );
       setSending(false);
+      return false;
     }
   }
 
@@ -268,6 +273,7 @@ export function VoicePreview({
         {time > 0 ? `${formatVoiceTime(time)} / ` : ""}
         {draft ? `${length.toFixed(1)} с` : formatVoiceTime(Math.round(length))}
       </span>
+      {!draft && <ScheduleButton disabled={sending} onSchedule={send} />}
       {canTrim && !draft ? (
         <div ref={trimButton}>
           <IconButton

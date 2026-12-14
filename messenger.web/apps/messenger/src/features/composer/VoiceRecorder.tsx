@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { formatVoiceTime } from "../../widgets/formatVoiceTime.js";
+import type { ScheduleRequest } from "./ScheduleDialog.js";
 import { VoicePreview } from "./VoicePreview.js";
 import composerStyles from "./MessageComposer.module.css";
 import styles from "./VoiceRecorder.module.css";
@@ -50,6 +51,7 @@ export function VoiceRecorder({
   onSubmit: (
     file: File,
     meta?: { durationMs: number; waveform: number[] },
+    later?: ScheduleRequest,
   ) => Promise<void>;
   disabled: boolean;
   maxBytes: number;
@@ -335,10 +337,10 @@ export function VoiceRecorder({
                   action.current?.querySelector("button")?.focus(),
                 );
               }}
-              onSubmit={async (file, meta) => {
+              onSubmit={async (file, meta, later) => {
                 submitLock.current = true;
                 try {
-                  await onSubmit(file, meta);
+                  await onSubmit(file, meta, later);
                   reset();
                 } finally {
                   submitLock.current = false;

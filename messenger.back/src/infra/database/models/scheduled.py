@@ -19,3 +19,17 @@ class ScheduledMessageOrm(EntityMixin, Base):
     send_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     client_message_id: Mapped[UUID]
+    revision: Mapped[int] = mapped_column(default=1)
+    attempts: Mapped[int] = mapped_column(default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    message_id: Mapped[UUID | None]
+    error_code: Mapped[str | None] = mapped_column(String(128))
+
+
+class ScheduledMediaOrm(Base):
+    __tablename__ = "scheduled_media"
+
+    scheduled_id: Mapped[UUID] = mapped_column(
+        ForeignKey("scheduled_messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("media_assets.id"), primary_key=True)
