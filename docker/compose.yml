@@ -131,6 +131,12 @@ services:
 
   scheduled-worker:
     <<: *backend
+    environment:
+      <<: *postgres-env
+      SRV_IAM_BASE_URL: ${SRV_IAM_BASE_URL:?Set SRV_IAM_BASE_URL}
+      SCHEDULED_IAM_ENABLED: ${SCHEDULED_IAM_ENABLED:-false}
+      SCHEDULED_IAM_USERNAME: ${SCHEDULED_IAM_USERNAME:-}
+      SCHEDULED_IAM_PASSWORD: ${SCHEDULED_IAM_PASSWORD:-}
     command: ["python", "-m", "src.infra.scheduled.worker"]
     depends_on:
       <<: [*postgres-ready, *migration-ready]

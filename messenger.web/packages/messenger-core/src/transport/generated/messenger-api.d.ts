@@ -813,6 +813,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scheduled-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Все ожидающие и неотправленные сообщения автора */
+        get: operations["list_my_schedule_v1_scheduled_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{conversation_id}/scheduled-messages/{scheduled_id}": {
         parameters: {
             query?: never;
@@ -823,8 +840,43 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Отменить отложенное сообщение */
+        /** Cancel Scheduled Message */
         delete: operations["cancel_scheduled_message_v1_conversations__conversation_id__scheduled_messages__scheduled_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduled-messages/{scheduled_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Отменить отложенное сообщение */
+        delete: operations["cancel_my_message_v1_scheduled_messages__scheduled_id__delete"];
+        options?: never;
+        head?: never;
+        /** Изменить отложенное сообщение */
+        patch: operations["update_scheduled_message_v1_scheduled_messages__scheduled_id__patch"];
+        trace?: never;
+    };
+    "/v1/scheduled-messages/{scheduled_id}/send-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Отправить сейчас */
+        post: operations["send_now_v1_scheduled_messages__scheduled_id__send_now_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2268,6 +2320,12 @@ export interface components {
             sendAt: string;
             /** Status */
             status: string;
+            /** Revision */
+            revision: number;
+            /** Errorcode */
+            errorCode?: string | null;
+            /** Messageid */
+            messageId?: string | null;
             /**
              * Clientmessageid
              * Format: uuid
@@ -2508,6 +2566,17 @@ export interface components {
             title: string;
             /** Description */
             description?: string | null;
+        };
+        /** UpdateScheduledMessageDTO */
+        UpdateScheduledMessageDTO: {
+            /** Revision */
+            revision: number;
+            /**
+             * Sendat
+             * Format: date-time
+             */
+            sendAt: string;
+            message: components["schemas"]["SendMessageDTO"];
         };
         /** UploadResponseDTO */
         UploadResponseDTO: {
@@ -4415,12 +4484,135 @@ export interface operations {
             };
         };
     };
+    list_my_schedule_v1_scheduled_messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"][];
+                };
+            };
+        };
+    };
     cancel_scheduled_message_v1_conversations__conversation_id__scheduled_messages__scheduled_id__delete: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+            };
+            header?: never;
+            path: {
+                conversation_id: string;
+                scheduled_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_my_message_v1_scheduled_messages__scheduled_id__delete: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                scheduled_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scheduled_message_v1_scheduled_messages__scheduled_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                conversation_id: string;
+                scheduled_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateScheduledMessageDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_now_v1_scheduled_messages__scheduled_id__send_now_post: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
                 scheduled_id: string;
             };
             cookie?: never;

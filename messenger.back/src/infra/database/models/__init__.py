@@ -11,7 +11,7 @@ from .pins import MessagePinOrm
 from .policies import ConversationPolicyOrm
 from .polls import PollOptionOrm, PollOrm, PollVoteOrm
 from .reactions import MessageReactionOrm
-from .scheduled import ScheduledMessageOrm
+from .scheduled import ScheduledMediaOrm, ScheduledMessageOrm
 from .threads import ConversationThreadOrm
 
 __all__ = [
@@ -36,5 +36,6 @@ __all__ = [
     "PollOrm",
     "PollVoteOrm",
     "PushSubscriptionOrm",
+    "ScheduledMediaOrm",
     "ScheduledMessageOrm",
 ]

@@ -1,4 +1,5 @@
 import type { Conversation } from "@dio/messenger-core";
+import { ScheduledListButton } from "../features/composer/ScheduleDialog.js";
 import { Avatar, Badge, Icon, IconButton } from "@dio/messenger-ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -286,6 +287,7 @@ export function ChatHeader() {
           </button>
         </div>
         <div className={styles.actions}>
+          <ScheduledListButton key={conversationId} conversationId={conversationId} />
           {canManage ? (
             <IconButton
               label="Настройки беседы"

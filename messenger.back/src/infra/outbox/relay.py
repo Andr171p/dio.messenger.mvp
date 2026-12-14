@@ -30,6 +30,7 @@ from src.domain.notifications.events import GroupInvitation
 from src.domain.pins import events as _pin_events  # noqa: F401
 from src.domain.polls import events as _poll_events  # noqa: F401
 from src.domain.reactions import events as _reaction_events  # noqa: F401
+from src.domain.scheduled import events as _scheduled_events  # noqa: F401
 from src.domain.threads import events as _thread_events  # noqa: F401
 from src.infra.database.connection import create_database
 from src.infra.notifications.config import PushConfig

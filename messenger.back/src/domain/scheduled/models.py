@@ -19,6 +19,12 @@ class ScheduledMessage(Entity):
     status: ScheduledMessageStatus = ScheduledMessageStatus.PENDING
     client_message_id: UUID
 
+    revision: int = 1
+    attempts: int = 0
+    retry_at: datetime | None = None
+    message_id: UUID | None = None
+    error_code: str | None = None
+
     def mark_sent(self) -> None:
         self.status = ScheduledMessageStatus.SENT
 

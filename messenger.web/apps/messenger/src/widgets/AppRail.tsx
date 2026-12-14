@@ -1,3 +1,4 @@
+import { ScheduledListButton } from "../features/composer/ScheduleDialog.js";
 import { useState } from "react";
 import { photoUrl, useProfiles, userLabel } from "../features/conversation/profiles.js";
 import { ProfileDialog } from "./ProfileDialog.js";
@@ -51,6 +52,9 @@ export function AppRail() {
             </button>
           </li>
         ))}
+        <li>
+          <ScheduledListButton />
+        </li>
       </ul>
       <div className={styles.footer}>
         <Button

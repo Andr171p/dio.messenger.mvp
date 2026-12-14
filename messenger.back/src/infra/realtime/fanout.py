@@ -14,6 +14,7 @@ from src.domain.messages.events import MessageCreated, MessageDeleted, MessageEd
 from src.domain.pins.events import MessagePinned, MessageUnpinned
 from src.domain.polls.events import PollClosed, PollCreated, PollVoted
 from src.domain.reactions.events import ReactionAdded, ReactionRemoved
+from src.domain.scheduled.events import ScheduledMessageChanged
 from src.domain.threads.events import ThreadCreated
 from src.infra.realtime.rooms import conversation_room, user_room
 from src.infra.realtime.sessions import build_access_revoked_event
@@ -249,6 +250,21 @@ async def publish_domain_event_payload(
     publisher: RealtimePublisher[Any],
 ) -> None:
     domain_event = deserialize_event(event_type, payload)
+    if isinstance(domain_event, ScheduledMessageChanged):
+        # Private invalidation only. Never route through the conversation room.
+        await publisher(
+            _ensure_aware(
+                Event(
+                    id=domain_event.event_id,
+                    type=f"scheduled_message.{domain_event.action}",
+                    payload={"conversationId": str(domain_event.conversation_id)},
+                    version=domain_event.version,
+                    occurred_at=domain_event.occurred_on,
+                )
+            ),
+            to=user_room(organization_id=domain_event.organization_id, user_id=domain_event.sender_id),
+        )
+        return
     realtime_event = to_realtime_event(domain_event)
     conversation_id = conversation_id_of(domain_event)
     if realtime_event is None or conversation_id is None:

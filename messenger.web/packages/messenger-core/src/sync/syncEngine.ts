@@ -10,6 +10,7 @@ import type {
 import type { MessengerDatabase } from "../storage/database.js";
 import { OutboxProcessor } from "../outbox/outboxProcessor.js";
 import { markConversationRead } from "../commands/readCursor.js";
+import { refreshScheduled } from "../commands/scheduled.js";
 import { HttpClient, HttpError } from "../transport/httpClient.js";
 import { WebSocketClient } from "../transport/websocketClient.js";
 import { applyEvent } from "./applyEvent.js";
@@ -196,6 +197,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
               : "disconnected",
       });
       if (connected) {
+        void refreshScheduled(options.db, options.http).catch(() => undefined);
         void synchronize().catch(() => undefined);
       } else {
         clearTyping();
@@ -210,6 +212,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       })().catch(() => undefined);
     },
     onEphemeral: ({ type, payload }) => {
+      if (type.startsWith("scheduled_message.")) {
+        void refreshScheduled(options.db, options.http).catch(() => undefined);
+        return;
+      }
       if (type === "typing.updated" || type === "recording_audio.updated") {
         const states =
           type === "typing.updated" ? typingByConversation : recordingByConversation;
@@ -744,6 +750,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       stopped = false;
       notify({ runtime: "starting" });
       ws.subscribe(handleWsEvent);
+      void refreshScheduled(options.db, options.http).catch(() => undefined);
       outbox.start();
       // HTTP sync must not depend on WebSocket — empty UI if ticket/WS fails first.
       try {
