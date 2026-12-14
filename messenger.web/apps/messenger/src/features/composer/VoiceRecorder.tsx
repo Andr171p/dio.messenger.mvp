@@ -47,7 +47,10 @@ export function VoiceRecorder({
   idleSend: ReactNode;
   onStart: () => void;
   onRecording: (active: boolean) => void;
-  onSubmit: (file: File) => Promise<void>;
+  onSubmit: (
+    file: File,
+    meta?: { durationMs: number; waveform: number[] },
+  ) => Promise<void>;
   disabled: boolean;
   maxBytes: number;
 }) {
@@ -332,10 +335,10 @@ export function VoiceRecorder({
                   action.current?.querySelector("button")?.focus(),
                 );
               }}
-              onSubmit={async (file) => {
+              onSubmit={async (file, meta) => {
                 submitLock.current = true;
                 try {
-                  await onSubmit(file);
+                  await onSubmit(file, meta);
                   reset();
                 } finally {
                   submitLock.current = false;

@@ -5,10 +5,24 @@ export interface TextContentBlock {
   text: string;
 }
 
+export interface LocalMediaMeta {
+  filename: string;
+  contentType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  waveform?: number[];
+}
+
 export interface MediaContentBlock {
   type: "media";
   assetId: string;
   presentation?: MediaPresentation;
+  /** Идентификатор локальной загрузки до получения готового серверного assetId. */
+  localUploadId?: string;
+  /** Локальные метаданные файла для мгновенного рендера превью без скачков вёрстки. */
+  localMeta?: LocalMediaMeta;
 }
 
 export interface ResourceContentBlock {
@@ -79,8 +93,26 @@ export function blocksToPlainPreview(blocks: ContentBlock[]): string {
 export function mediaPreviewLabel(presentation?: MediaPresentation): string {
   if (presentation === "voice") return "🎤 Голосовое сообщение";
   if (presentation === "video_note") return "🎥 Видеосообщение";
+  if (presentation === "video") return "🎬 Видео";
   if (presentation === "image") return "🖼 Изображение";
   return "📎 Вложение";
+}
+
+export function hasPendingMediaBlocks(blocks: ContentBlock[]): boolean {
+  return blocks.some(
+    (block) => block.type === "media" && (!block.assetId || !!block.localUploadId),
+  );
+}
+
+export function toWireBlocks(blocks: ContentBlock[]): ContentBlock[] {
+  return blocks.map((block) => {
+    if (block.type !== "media") return block;
+    return {
+      type: "media",
+      assetId: block.assetId,
+      ...(block.presentation ? { presentation: block.presentation } : {}),
+    };
+  });
 }
 
 export function extractPlainText(content: unknown): string {

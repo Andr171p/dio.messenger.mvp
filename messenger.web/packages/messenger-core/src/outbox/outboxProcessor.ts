@@ -1,5 +1,10 @@
 import type { AccountKey, SendMessageAck } from "../models/types.js";
-import { parseComposerContent } from "../content/blocks.js";
+import {
+  extractBlocks,
+  hasPendingMediaBlocks,
+  parseComposerContent,
+  toWireBlocks,
+} from "../content/blocks.js";
 import type { MessengerDatabase } from "../storage/database.js";
 import { HttpClient, HttpError } from "../transport/httpClient.js";
 import { reconcileSendAck } from "../sync/reconcileAck.js";
@@ -86,12 +91,23 @@ export class OutboxProcessor {
     const items = await this.deps.db.outbox
       .where("accountKey")
       .equals(this.deps.accountKey)
-      .filter(
-        (item) =>
-          (item.status === "pending" || item.status === "processing") &&
-          (item.leaseUntil ?? 0) <= now &&
-          item.nextAttemptAt <= now,
-      )
+      .filter((item) => {
+        if (
+          (item.status !== "pending" && item.status !== "processing") ||
+          (item.leaseUntil ?? 0) > now ||
+          item.nextAttemptAt > now
+        ) {
+          return false;
+        }
+        if (
+          item.command.type === "message.send" &&
+          item.command.payload.blocksJson &&
+          hasUnresolvedMediaJson(item.command.payload.blocksJson)
+        ) {
+          return false;
+        }
+        return true;
+      })
       .toArray();
 
     for (const item of items.slice(0, 5)) {
@@ -165,14 +181,24 @@ export class OutboxProcessor {
           return;
         }
 
+        const parsedBlocks = blocksJson
+          ? extractBlocks({ blocks: JSON.parse(blocksJson) as unknown })
+          : parseComposerContent(content);
+
+        if (hasPendingMediaBlocks(parsedBlocks)) {
+          await this.deps.db.outbox.update(id, {
+            status: "pending",
+            leaseUntil: undefined,
+          });
+          return;
+        }
+
         await this.deps.db.messages
           .where("[accountKey+clientMessageId]")
           .equals([this.deps.accountKey, clientMessageId])
           .modify({ sendStatus: "sending" });
 
-        const blocks = blocksJson
-          ? (JSON.parse(blocksJson) as unknown[])
-          : parseComposerContent(content);
+        const blocks = toWireBlocks(parsedBlocks);
 
         const body: Record<string, unknown> = {
           clientMessageId,
@@ -360,4 +386,14 @@ export class OutboxProcessor {
 
 function looksLikeUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+function hasUnresolvedMediaJson(blocksJson: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(blocksJson);
+    if (!Array.isArray(parsed)) return false;
+    return hasPendingMediaBlocks(extractBlocks({ blocks: parsed }));
+  } catch {
+    return false;
+  }
 }

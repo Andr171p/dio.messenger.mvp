@@ -1,6 +1,7 @@
 import {
   deleteMessage,
   pinMessage,
+  retryMessageMediaUploads,
   toggleReaction,
   type LocalMessage,
 } from "@dio/messenger-core";
@@ -23,7 +24,7 @@ export function MessageContextMenu(props: {
   onCreateTicket?: (id: string) => void;
   onShowReaders: (id: string, anchor: DOMRect) => void;
 }) {
-  const { db, accountKey, sync } = useRuntime();
+  const { db, accountKey, sync, media } = useRuntime();
   const setReply = useUiStore((s) => s.setReplyTarget);
   const setEditing = useUiStore((s) => s.setEditingMessageId);
   const setForward = useUiStore((s) => s.setForwardTarget);
@@ -87,7 +88,7 @@ export function MessageContextMenu(props: {
         buttons[(index + step + buttons.length) % buttons.length]?.focus();
       }}
     >
-      {!message.deletedAt && userId ? (
+      {!message.deletedAt && message.serverId && userId ? (
         <div className={styles.reactionBar} role="toolbar" aria-label="Реакции">
           {MENU_REACTIONS.map((emoji) => (
             <button
@@ -102,6 +103,31 @@ export function MessageContextMenu(props: {
         </div>
       ) : null}
       <div className={styles.contextMenu} role="menu">
+        {message.isOutgoing &&
+        !message.serverId &&
+        message.sendStatus === "failed" &&
+        db &&
+        accountKey &&
+        media ? (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() =>
+              act(() => {
+                void retryMessageMediaUploads(
+                  db,
+                  accountKey,
+                  media,
+                  message.localId,
+                ).then((state) => {
+                  if (state === "flush") sync?.requestFlush();
+                });
+              })
+            }
+          >
+            <Icon name="clock" size={18} /> Повторить отправку
+          </button>
+        ) : null}
         <button
           type="button"
           role="menuitem"
@@ -146,22 +172,24 @@ export function MessageContextMenu(props: {
         >
           <Icon name="copy" size={18} /> Копировать текст
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() =>
-            act(() =>
-              setForward({
-                localId: message.localId,
-                serverId: message.serverId,
-                preview: message.content,
-                conversationId,
-              }),
-            )
-          }
-        >
-          <Icon name="forward" size={18} /> Переслать
-        </button>
+        {message.serverId ? (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() =>
+              act(() =>
+                setForward({
+                  localId: message.localId,
+                  serverId: message.serverId,
+                  preview: message.content,
+                  conversationId,
+                }),
+              )
+            }
+          >
+            <Icon name="forward" size={18} /> Переслать
+          </button>
+        ) : null}
         {props.onCreateTicket && message.serverId && !message.deletedAt ? (
           <button
             type="button"
@@ -171,7 +199,7 @@ export function MessageContextMenu(props: {
             <Icon name="hash" size={18} /> Создать заявку
           </button>
         ) : null}
-        {!message.deletedAt && db && accountKey ? (
+        {!message.deletedAt && message.serverId && db && accountKey ? (
           <button
             type="button"
             role="menuitem"
@@ -211,11 +239,14 @@ export function MessageContextMenu(props: {
                   conversationId,
                   localId: message.localId,
                   authorId: userId,
-                }).then(() => sync?.requestFlush());
+                  media: media ?? undefined,
+                }).then(() => {
+                  if (message.serverId) sync?.requestFlush();
+                });
               })
             }
           >
-            Удалить
+            {message.serverId ? "Удалить" : "Отменить отправку"}
           </button>
         ) : null}
         {message.isOutgoing && message.serverId && !message.deletedAt && (

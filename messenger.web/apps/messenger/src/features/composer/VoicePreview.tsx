@@ -28,7 +28,10 @@ export function VoicePreview({
   recording: VoiceRecordingResult & { audio: AudioBuffer | null; waveform: number[] };
   maxBytes: number;
   onDelete: () => void;
-  onSubmit: (file: File) => Promise<void>;
+  onSubmit: (
+    file: File,
+    meta?: { durationMs: number; waveform: number[] },
+  ) => Promise<void>;
   actionSlot: RefObject<HTMLDivElement | null>;
 }) {
   const duration = recording.durationMs / 1000;
@@ -155,6 +158,10 @@ export function VoicePreview({
         new File([blob], `voice-${Date.now()}.${extension(blob.type)}`, {
           type: blob.type || "audio/webm",
         }),
+        {
+          durationMs: Math.max(0, Math.round((applied.end - applied.start) * 1000)),
+          waveform,
+        },
       );
     } catch (failure) {
       setError(

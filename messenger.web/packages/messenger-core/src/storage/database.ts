@@ -6,6 +6,7 @@ import type {
   Draft,
   LocalMessage,
   OutboxItem,
+  PendingMediaUpload,
   SyncCursor,
   VoiceUpload,
 } from "../models/types.js";
@@ -20,6 +21,7 @@ export class MessengerDatabase extends Dexie {
   syncCursors!: Table<SyncCursor, [AccountKey, string]>;
   voiceUploads!: Table<VoiceUpload, string>;
   polls!: Table<LocalPoll, string>;
+  mediaUploads!: Table<PendingMediaUpload, string>;
 
   constructor(accountKey: AccountKey) {
     super(`${DB_NAME_PREFIX}:${accountKey}`);
@@ -36,6 +38,9 @@ export class MessengerDatabase extends Dexie {
     });
     this.version(3).stores({
       polls: "&id, conversationId",
+    });
+    this.version(4).stores({
+      mediaUploads: "&id, accountKey, [accountKey+clientMessageId]",
     });
   }
 }

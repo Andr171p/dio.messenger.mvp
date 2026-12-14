@@ -16,6 +16,25 @@ export function maskSpoilers(text: string): string {
   return text.replace(/(?<!\\)\|\|[^\r\n]*?(?:\|\||(?=\r?$))/gm, "▰▰▰");
 }
 
+/** Приводит текст к «плоскому» виду для однострочных превью (список чатов):
+ * убирает markdown-делимитеры и схлопывает пробельные символы. Спойлеры (||…||)
+ * не трогает — их отдельно маскирует maskSpoilers. */
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/```[\w+-]*[ \t]*\r?\n([\s\S]*?)\r?\n```/g, "$1")
+    .replace(/\[([^\]\n]+)\]\(https?:\/\/[^\s()<>"']+\)/g, "$1")
+    .replace(/^> /gm, "")
+    .replace(/\*\*([^*\n]+?)\*\*/g, "$1")
+    .replace(/__([^_\n]+?)__/g, "$1")
+    .replace(/~~([^~\n]+?)~~/g, "$1")
+    .replace(/(?<![\p{L}\p{N}])_([^_\n]+?)_(?![\p{L}\p{N}])/gu, "$1")
+    .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, "$1")
+    .replace(/`([^`\n]+?)`/g, "$1")
+    .replace(/\\([\\#*_~|()[\]`])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function firstLink(text: string): string | null {
   const withoutFences = text.replace(
     /(?:^|\n)```[\w+-]*[ \t]*\r?\n[\s\S]*?\r?\n```(?=\r?\n|$)/g,
@@ -208,4 +227,17 @@ export function MessageFormatting({
       {renderText(text.slice(cursor))}
     </div>
   );
+}
+
+/** Инлайновая markdown-разметка без блочной обёртки (для сниппетов и превью). */
+export function MessageInline({
+  text,
+  openTicket,
+  mention,
+}: {
+  text: string;
+  openTicket?: (number: string) => void;
+  mention?: (handle: string) => (() => void) | undefined;
+}) {
+  return <>{inline(text, openTicket, mention)}</>;
 }

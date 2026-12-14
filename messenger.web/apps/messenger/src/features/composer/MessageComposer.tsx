@@ -1,12 +1,15 @@
 import {
   conversationKey,
   editMessage,
+  getInlineMediaPresentation,
   readMessageBlocks,
-  saveVoiceRecording,
+  savePendingMediaUpload,
   sendMessage,
   upsertDraft,
   type ContentBlock,
   type Draft,
+  type LocalMediaMeta,
+  type MediaPresentation,
 } from "@dio/messenger-core";
 import { Icon, IconButton } from "@dio/messenger-ui";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -16,7 +19,7 @@ import { useRuntime } from "../../app/providers/RuntimeProvider.js";
 import { useConversationPolicy } from "../conversation/useConversationPolicy.js";
 import { PollComposer } from "../polls/PollComposer.js";
 import { useConversationMembers } from "../read/useConversationMembers.js";
-import { AttachmentDialog } from "./AttachmentDialog.js";
+import { AttachmentDialog, type FileDimensions } from "./AttachmentDialog.js";
 import { MentionTicketPicker } from "./MentionTicketPicker.js";
 import { VoiceRecorder } from "./VoiceRecorder.js";
 import { useUiStore } from "../../stores/uiStore.js";
@@ -86,7 +89,10 @@ function ConversationComposer({
   const [draftText, setDraftText] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [attachments, setAttachments] = useState<Attachments>([]);
-  const [stagedUploads, setStagedUploads] = useState<Attachments>([]);
+  const stagedJobs = useRef(new Map<File, string>());
+  const [stagedUploadIds, setStagedUploadIds] = useState<ReadonlyMap<File, string>>(
+    () => new Map(),
+  );
   const savedMedia = attachments.filter(({ block }) => block.type === "media");
   const otherAttachments = attachments.filter(({ block }) => block.type !== "media");
   const [mentions, setMentions] = useState<Record<string, string>>({});
@@ -151,7 +157,7 @@ function ConversationComposer({
       draftText,
       reply?.localId,
       reply ?? undefined,
-      [...attachments, ...stagedUploads],
+      attachments,
       mentions,
       threadId,
     ).catch(() => setSendError("Не удалось сохранить черновик"));
@@ -166,7 +172,6 @@ function ConversationComposer({
     hydrated,
     sending,
     attachments,
-    stagedUploads,
     mentions,
   ]);
 
@@ -279,6 +284,16 @@ function ConversationComposer({
     }
   };
 
+  useEffect(() => {
+    const jobs = stagedJobs.current;
+    return () => {
+      for (const id of jobs.values()) {
+        media?.cancel(id);
+      }
+      jobs.clear();
+    };
+  }, [media]);
+
   function onAttach(input: HTMLInputElement) {
     const files = Array.from(input.files ?? []);
     input.value = "";
@@ -293,7 +308,19 @@ function ConversationComposer({
           ? `К одному сообщению можно прикрепить до ${maxFiles} файлов`
           : null,
     );
-    setSelectedFiles((current) => [...current, ...valid.slice(0, available)]);
+    const added = valid.slice(0, available);
+    for (const file of added) {
+      const id = crypto.randomUUID();
+      stagedJobs.current.set(file, id);
+      void media.enqueue(file, conversationId, {
+        id,
+        staged: true,
+        threadId,
+        presentation: getInlineMediaPresentation(file.type),
+      });
+    }
+    setStagedUploadIds(new Map(stagedJobs.current));
+    setSelectedFiles((current) => [...current, ...added]);
     closeTools();
     setAttachmentDialogOpen(true);
   }
@@ -302,11 +329,226 @@ function ConversationComposer({
     setAttachmentDialogOpen(false);
     setSelectedFiles([]);
     setSelectionError(null);
-    setStagedUploads([]);
+    setStagedUploadIds(new Map());
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }
 
-  const onVoiceRecording = async (file: File) => {
+  function cancelAttachmentDialog() {
+    for (const id of stagedJobs.current.values()) {
+      media?.cancel(id);
+    }
+    stagedJobs.current.clear();
+    closeAttachmentDialog();
+  }
+
+  async function onSendAttachments({
+    asDocument,
+    dimensions,
+  }: {
+    asDocument: boolean;
+    dimensions: ReadonlyMap<File, FileDimensions>;
+  }): Promise<boolean> {
+    if (
+      !db ||
+      !accountKey ||
+      !session ||
+      !hydrated ||
+      !media ||
+      sendLock.current ||
+      policy?.allowAttachments === false
+    ) {
+      return false;
+    }
+    const filesToSend = [...selectedFiles];
+    const savedToSend = [...savedMedia];
+    const otherToSend = [...otherAttachments];
+    if (!filesToSend.length && !savedToSend.length) return false;
+
+    const captionText = text.trim();
+    const currentMentions = mentions;
+    const currentReply = reply;
+    const fileJobIds = new Map<File, string>();
+    for (const file of filesToSend) {
+      const id = stagedJobs.current.get(file) ?? crypto.randomUUID();
+      stagedJobs.current.delete(file);
+      fileJobIds.set(file, id);
+    }
+    // Отменяем любые оставшиеся staged-загрузки, если они не вошли в отправку.
+    for (const orphanId of stagedJobs.current.values()) {
+      media.cancel(orphanId);
+    }
+    stagedJobs.current.clear();
+
+    sendLock.current = true;
+    setSending(true);
+    setSendError(null);
+    setText("");
+    setDraftText("");
+    setPickerMode(null);
+    if (typingTimer.current) {
+      clearTimeout(typingTimer.current);
+      typingTimer.current = null;
+      sync?.sendTyping(conversationId, false);
+    }
+    // Мгновенно закрываем модалку — пользователь сразу возвращается к чату.
+    closeAttachmentDialog();
+
+    const clientMessageId = crypto.randomUUID();
+    const pendingEntries: Array<{
+      id: string;
+      file: File;
+      presentation?: MediaPresentation;
+      localMeta: LocalMediaMeta;
+      hadJob: boolean;
+    }> = [];
+    const readyJobIdsToDismiss: string[] = [];
+    const fileBlocks: ContentBlock[] = filesToSend.map((file) => {
+      const id = fileJobIds.get(file)!;
+      const presentation: MediaPresentation | undefined = asDocument
+        ? "file"
+        : getInlineMediaPresentation(file.type);
+      const dim = !asDocument ? dimensions.get(file) : undefined;
+      const localMeta: LocalMediaMeta = {
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+        size: file.size,
+        ...(dim ? { width: dim.width, height: dim.height } : {}),
+      };
+      const existingJob = media.getJob(id);
+      if (existingJob?.status === "ready" && existingJob.assetId) {
+        media.attachToMessage(id, { clientMessageId, presentation, localMeta });
+        readyJobIdsToDismiss.push(id);
+        return {
+          type: "media",
+          assetId: existingJob.assetId,
+          ...(presentation ? { presentation } : {}),
+          localMeta,
+        };
+      }
+      pendingEntries.push({
+        id,
+        file,
+        presentation,
+        localMeta,
+        hadJob: !!existingJob,
+      });
+      return {
+        type: "media",
+        assetId: "",
+        localUploadId: id,
+        ...(presentation ? { presentation } : {}),
+        localMeta,
+      };
+    });
+
+    try {
+      const usedMentions = new Set(
+        captionText
+          .match(/@[\p{L}\p{N}_.-]+/gu)
+          ?.map((handle) => handle.replace(/[.-]+$/, "")),
+      );
+      await sendMessage(db, accountKey, {
+        clientMessageId,
+        conversationId,
+        threadId,
+        clearConversationDraft: true,
+        content: captionText,
+        authorId: session.userId,
+        extraBlocks: [
+          ...savedToSend.map((item) => item.block),
+          ...fileBlocks,
+          ...otherToSend.map((item) => item.block),
+        ],
+        mentions: [
+          ...new Set(
+            Object.entries(currentMentions)
+              .filter(([token]) => usedMentions.has(token))
+              .map(([, id]) => id),
+          ),
+        ],
+        ...(currentReply
+          ? {
+              replyToLocalId: currentReply.localId,
+              replyToId: currentReply.serverId,
+              replyPreview: currentReply.preview,
+              quoteText: currentReply.quoteText,
+            }
+          : {}),
+      });
+
+      setAttachments([]);
+      setMentions({});
+      if (
+        useUiStore.getState().selectedConversationId === conversationId &&
+        useUiStore.getState().selectedThreadId === threadId
+      ) {
+        clearReply(null);
+      }
+
+      for (const readyId of readyJobIdsToDismiss) {
+        media.dismiss(readyId);
+      }
+
+      if (pendingEntries.length === 0) {
+        sync?.requestFlush();
+      } else {
+        await Promise.all(
+          pendingEntries.map((entry) =>
+            savePendingMediaUpload(db, accountKey, {
+              id: entry.id,
+              conversationId,
+              threadId,
+              clientMessageId,
+              blob: entry.file,
+              contentType: entry.file.type || "application/octet-stream",
+              filename: entry.file.name,
+              presentation: entry.presentation,
+              localMeta: entry.localMeta,
+            }),
+          ),
+        );
+        for (const entry of pendingEntries) {
+          if (entry.hadJob && media.getJob(entry.id)) {
+            media.attachToMessage(entry.id, {
+              clientMessageId,
+              presentation: entry.presentation,
+              localMeta: entry.localMeta,
+            });
+          } else {
+            await media.enqueue(entry.file, conversationId, {
+              id: entry.id,
+              clientMessageId,
+              sendAsMessage: true,
+              threadId,
+              presentation: entry.presentation,
+              localMeta: entry.localMeta,
+            });
+          }
+        }
+      }
+      return true;
+    } catch {
+      const restore = (current: string) =>
+        current ? captionText + "\n" + current : captionText;
+      if (captionText) {
+        setText(restore);
+        setDraftText(restore);
+      }
+      for (const entry of pendingEntries) {
+        media.cancel(entry.id);
+      }
+      setSendError("Не удалось сохранить сообщение для отправки");
+      return false;
+    } finally {
+      sendLock.current = false;
+      setSending(false);
+    }
+  }
+
+  const onVoiceRecording = async (
+    file: File,
+    meta?: { durationMs: number; waveform: number[] },
+  ) => {
     if (
       !db ||
       !accountKey ||
@@ -316,22 +558,63 @@ function ConversationComposer({
     ) {
       throw new Error("Голосовое сообщение недоступно в этой беседе.");
     }
-    let voiceUploadId: string;
+    const clientMessageId = crypto.randomUUID();
+    const localUploadId = crypto.randomUUID();
+    const currentReply = reply;
+    const localMeta: LocalMediaMeta = {
+      filename: file.name,
+      contentType: file.type || "audio/webm",
+      size: file.size,
+      ...(meta ? { durationMs: meta.durationMs, waveform: meta.waveform } : {}),
+    };
     try {
-      voiceUploadId = await saveVoiceRecording(db, accountKey, {
+      await sendMessage(db, accountKey, {
+        clientMessageId,
         conversationId,
-        blob: file,
-        contentType: file.type || "audio/webm",
-        filename: file.name,
-        send: { threadId, draftReply: reply ?? undefined },
+        threadId,
+        clearConversationDraft: false,
+        content: "",
+        authorId: session.userId,
+        extraBlocks: [
+          {
+            type: "media",
+            assetId: "",
+            localUploadId,
+            presentation: "voice",
+            localMeta,
+          },
+        ],
+        ...(currentReply
+          ? {
+              replyToLocalId: currentReply.localId,
+              replyToId: currentReply.serverId,
+              replyPreview: currentReply.preview,
+              quoteText: currentReply.quoteText,
+            }
+          : {}),
       });
     } catch {
       throw new Error("Не удалось сохранить голосовое для отправки.");
     }
-    if (reply && useUiStore.getState().replyTarget === reply) clearReply(null);
-    await media.enqueue(file, conversationId, {
+    if (currentReply && useUiStore.getState().replyTarget === currentReply) {
+      clearReply(null);
+    }
+    await savePendingMediaUpload(db, accountKey, {
+      id: localUploadId,
+      conversationId,
+      threadId,
+      clientMessageId,
+      blob: file,
+      contentType: file.type || "audio/webm",
+      filename: file.name,
       presentation: "voice",
-      voiceUploadId,
+      localMeta,
+    });
+    await media.enqueue(file, conversationId, {
+      id: localUploadId,
+      clientMessageId,
+      presentation: "voice",
+      localMeta,
       threadId,
       sendAsMessage: true,
     });
@@ -343,14 +626,10 @@ function ConversationComposer({
       for (const job of media.getJobs()) {
         if (job.conversationId !== conversationId || job.threadId !== threadId)
           continue;
+        if (job.staged || job.sendAsMessage || job.clientMessageId) continue;
         if (job.status === "ready" && job.assetId) {
           const assetId = job.assetId;
           media.dismiss(job.id);
-          if (job.sendAsMessage) {
-            setUploadNote(null);
-            setFailedUpload((current) => (current === job.id ? null : current));
-            continue;
-          }
           const block = job.presentation
             ? { type: "media" as const, assetId, presentation: job.presentation }
             : { type: "media" as const, assetId };
@@ -886,50 +1165,29 @@ function ConversationComposer({
       ) : null}
       {attachmentDialogOpen && media ? (
         <AttachmentDialog
-          threadId={threadId}
-          conversationId={conversationId}
           media={media}
           files={selectedFiles}
+          stagedUploadIds={stagedUploadIds}
           saved={savedMedia}
           caption={text}
           selectionError={selectionError}
           onCaptionChange={updateText}
           onFileSelection={onAttach}
           onRemoveFile={(file) => {
+            const jobId = stagedJobs.current.get(file);
+            if (jobId) {
+              stagedJobs.current.delete(file);
+              media.cancel(jobId);
+              setStagedUploadIds(new Map(stagedJobs.current));
+            }
             setSelectedFiles((current) => current.filter((item) => item !== file));
             setSelectionError(null);
           }}
           onRemoveSaved={(attachment) =>
             setAttachments((items) => items.filter((item) => item !== attachment))
           }
-          onUploaded={(attachment) =>
-            setStagedUploads((items) => {
-              const block = attachment.block;
-              if (
-                block.type !== "media" ||
-                items.some(
-                  (item) =>
-                    item.block.type === "media" && item.block.assetId === block.assetId,
-                )
-              ) {
-                return items;
-              }
-              return [...items, attachment];
-            })
-          }
-          onDiscardUploads={(assetIds) =>
-            setStagedUploads((items) =>
-              items.filter(
-                ({ block }) =>
-                  block.type !== "media" || !assetIds.includes(block.assetId),
-              ),
-            )
-          }
-          onClose={closeAttachmentDialog}
-          onSend={(items) => {
-            if (policy?.allowAttachments === false) return Promise.resolve(false);
-            return onSend([...items, ...otherAttachments]);
-          }}
+          onCancel={cancelAttachmentDialog}
+          onSend={onSendAttachments}
         />
       ) : null}
       {pollOpen && (

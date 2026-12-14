@@ -261,12 +261,16 @@ test("отправляет выделенный фрагмент как мета
   });
 });
 
-test("завершает загрузку в черновик исходной беседы", async ({ page, browserName }) => {
+test("мгновенно закрывает диалог вложений и завершает отправку медиа в фоне при смене чата", async ({
+  page,
+  browserName,
+}) => {
   const assetId = "12345678-3456-4000-8000-123456789012";
   let finishUpload!: () => void;
   const waitForSwitch = new Promise<void>((resolve) => {
     finishUpload = resolve;
   });
+  let sentBody: Record<string, unknown> | undefined;
   await page.route("**/v1/media/uploads", (route) =>
     route.fulfill({
       json: {
@@ -287,6 +291,30 @@ test("завершает загрузку в черновик исходной �
     await waitForSwitch;
     await route.fulfill({ json: { id: assetId, status: "ready" } });
   });
+  await page.route(`**/v1/media/${assetId}`, (route) =>
+    route.fulfill({
+      json: {
+        id: assetId,
+        filename: "vpn.txt",
+        contentType: "application/octet-stream",
+        size: 12,
+        status: "ready",
+      },
+    }),
+  );
+  await page.route(`**/v1/conversations/${chatId}/messages`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sentBody = route.request().postDataJSON();
+    return route.fulfill({
+      status: 201,
+      json: {
+        id: crypto.randomUUID(),
+        clientMessageId: sentBody?.clientMessageId,
+        createdSeq: 3,
+        eventSeq: 82,
+      },
+    });
+  });
   await page.goto("/");
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
   const complete = page.waitForRequest((request) =>
@@ -297,52 +325,19 @@ test("завершает загрузку в черновик исходной �
     mimeType: "text/plain",
     buffer: Buffer.from("test fixture"),
   });
-  await page
-    .getByRole("dialog", { name: "Отправить вложения" })
-    .getByRole("button", { name: "Отправить" })
-    .click();
+  const dialog = page.getByRole("dialog", { name: "Отправить вложения" });
+  await dialog.getByRole("button", { name: "Отправить" }).click();
+  // Диалог закрывается сразу, а сообщение со спиннером отмены уже видно в ленте.
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("vpn.txt", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Отменить отправку" })).toBeVisible();
   await complete;
-  // Simulate navigation outside the modal while the server checks the upload.
-  await page
-    .getByRole("button", { name: /Вторая группа/, includeHidden: true })
-    .evaluate((button: HTMLButtonElement) => button.click());
+  // Пользователь может свободно переключиться в другой чат, пока сервер проверяет файл.
+  await page.getByRole("button", { name: /Вторая группа/ }).click();
   finishUpload();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        ({ userId, chatId, assetId }) => {
-          return new Promise<boolean>((resolve) => {
-            const request = indexedDB.open(`dio-messenger:${userId}`);
-            request.onerror = () => resolve(false);
-            request.onsuccess = () => {
-              const db = request.result;
-              const draft = db
-                .transaction("drafts")
-                .objectStore("drafts")
-                .get(`${userId}::${chatId}`);
-              draft.onsuccess = () => {
-                db.close();
-                resolve(
-                  draft.result?.attachments?.some(
-                    (item: { block: { assetId: string } }) =>
-                      item.block.assetId === assetId,
-                  ) === true,
-                );
-              };
-            };
-          });
-        },
-        { userId, chatId, assetId },
-      ),
-    )
-    .toBe(true);
-  await expect(page.getByRole("button", { name: "Убрать vpn.txt" })).toHaveCount(0);
-  await page.reload();
+  await expect.poll(() => sentBody?.blocks).toEqual([{ type: "media", assetId }]);
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
-  await page.getByRole("button", { name: "Вложения · 1" }).click();
-  await expect(
-    page.getByRole("dialog").getByRole("button", { name: "Убрать vpn.txt" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /vpn\.txt/ })).toBeVisible();
 });
 
 test("просматривает фото и переносит черновик в подпись к файлу", async ({ page }) => {
@@ -359,6 +354,11 @@ test("просматривает фото и переносит черновик
       },
     });
   });
+  await page.route(`**/v1/media/uploads/${assetId}`, (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({ status: 204 })
+      : route.fallback(),
+  );
   await page.route("**/test-image-upload", (route) => route.fulfill({ status: 204 }));
   await page.route(`**/v1/media/uploads/${assetId}/complete`, (route) =>
     route.fulfill({ json: { id: assetId, status: "ready" } }),
@@ -401,7 +401,7 @@ test("просматривает фото и переносит черновик
     "rgb(255, 255, 255)",
   );
   await dialog.getByRole("button", { name: "Отмена" }).click();
-  expect(uploads).toBe(0);
+  expect(uploads).toBeLessThanOrEqual(1);
   await expect(editor).toBeFocused();
 
   await editor.fill("Логотип для документации");

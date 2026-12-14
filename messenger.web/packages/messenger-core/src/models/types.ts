@@ -1,6 +1,12 @@
 export type AccountKey = string;
 
-export type MessageSendStatus = "queued" | "sending" | "sent" | "retrying" | "failed";
+export type MessageSendStatus =
+  | "uploading"
+  | "queued"
+  | "sending"
+  | "sent"
+  | "retrying"
+  | "failed";
 
 export type OutboxStatus = "pending" | "processing" | "done" | "failed";
 
@@ -100,6 +106,21 @@ export interface VoiceUpload {
   contentType: string;
   filename: string;
   send?: Pick<Draft, "draftReply"> & { threadId?: string };
+  createdAt: number;
+}
+
+/** Локальный медиафайл отправляемого сообщения (offline-persist для возобновления после F5/reconnect). */
+export interface PendingMediaUpload {
+  id: string;
+  accountKey: AccountKey;
+  conversationId: string;
+  threadId?: string;
+  clientMessageId: string;
+  blob: Blob;
+  contentType: string;
+  filename: string;
+  presentation?: import("../content/blocks.js").MediaPresentation;
+  localMeta?: import("../content/blocks.js").LocalMediaMeta;
   createdAt: number;
 }
 
