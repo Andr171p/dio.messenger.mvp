@@ -155,7 +155,8 @@ export function useNotifications(conversationId: string | null) {
   }, [http, conversationId]);
 
   useEffect(() => {
-    if (!sync || !db || !accountKey || !supported()) return;
+    if (!sync || !db || !accountKey) return;
+    const worker = supported() ? navigator.serviceWorker : undefined;
     let disposed = false;
     async function open(id: unknown, messageId: unknown) {
       if (typeof id !== "string" || !uuid.test(id)) return;
@@ -183,14 +184,14 @@ export function useNotifications(conversationId: string | null) {
           () => undefined,
         );
     }
-    navigator.serviceWorker.addEventListener("message", clicked);
+    worker?.addEventListener("message", clicked);
     if (synchronized) {
       const target = takeTarget();
       if (target) void open(target.conversation, target.message).catch(() => undefined);
     }
     return () => {
       disposed = true;
-      navigator.serviceWorker.removeEventListener("message", clicked);
+      worker?.removeEventListener("message", clicked);
     };
   }, [sync, db, accountKey, synchronized]);
 

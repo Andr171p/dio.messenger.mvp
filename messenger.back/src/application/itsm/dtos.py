@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from src.application.itsm.constants import DEFAULT_SUGGESTED_PRIORITY, DEFAULT_SUGGESTED_TICKET_TYPE
+from src.application.messaging.dtos import ResourceBlock, TextBlock
 
 
 class ResourceReference(BaseModel):
@@ -15,6 +16,34 @@ class ResourceReference(BaseModel):
     provider: str = Field(min_length=1, max_length=64)
     resource_type: str = Field(min_length=1, max_length=64)
     resource_id: str = Field(min_length=1, max_length=128)
+
+
+class TicketConversationRequestDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True, extra="forbid")
+
+    resource: ResourceReference
+    participant_ids: frozenset[UUID] = Field(default_factory=frozenset, max_length=100)
+
+
+class TicketConversationDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
+
+    conversation_id: UUID | None
+
+
+class TicketAccessDTO(BaseModel):
+    model_config = ConfigDict(frozen=True, coerce_numbers_to_str=True)
+
+    id: UUID
+    number: str
+    participant_ids: frozenset[UUID]
+
+
+class ShareTicketDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True, extra="forbid")
+
+    client_message_id: UUID
+    blocks: list[TextBlock | ResourceBlock] = Field(min_length=1, max_length=2)
 
 
 class ResourceAttachmentDTO(BaseModel):

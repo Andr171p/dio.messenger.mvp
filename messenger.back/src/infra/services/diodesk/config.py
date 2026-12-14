@@ -12,3 +12,4 @@ class DioDeskConfig(BaseSettings):
         description="URL DioDesk; если пусто — используется SRV_IAM_BASE_URL",
     )
     timeout: PositiveFloat = Field(default=15, description="Таймаут HTTP к Desk")
+    messenger_enabled: bool = False

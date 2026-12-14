@@ -2,6 +2,8 @@ from typing import Any
 
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from src.application.itsm.constants import DIODESK_PROVIDER, TICKET_RESOURCE_TYPE
 from src.application.itsm.dtos import (
     ResourceActionResultDTO,
@@ -10,6 +12,7 @@ from src.application.itsm.dtos import (
     ResourceAttachmentDTO,
     ResourcePreviewDTO,
     ResourceReference,
+    TicketAccessDTO,
 )
 from src.application.itsm.exceptions import (
     ItsmForbiddenError,
@@ -77,6 +80,24 @@ class DioDeskItsmAdapter:
     def __init__(self, client: DioDeskTicketsClient) -> None:
         self._client = client
 
+    async def ticket_access(
+        self,
+        ticket_id: UUID,
+        *,
+        access_token: str,
+        participant_ids: frozenset[UUID] = frozenset(),
+    ) -> TicketAccessDTO:
+        raw = await self._client.messenger_preview(
+            ticket_id, access_token=access_token, participant_ids=participant_ids
+        )
+        try:
+            ticket = TicketAccessDTO.model_validate(raw)
+        except ValidationError as exc:
+            raise ItsmProviderError("Invalid ticket access response.") from exc
+        if ticket.id != ticket_id:
+            raise ItsmProviderError("Unexpected ticket id.")
+        return ticket
+
     async def preview(
         self,
         ref: ResourceReference,
@@ -87,8 +108,9 @@ class DioDeskItsmAdapter:
     ) -> ResourcePreviewDTO:
         ticket_id = _require_ticket_ref(ref)
         raw = await self._client.get_ticket(ticket_id, access_token=access_token)
-        preview = _map_preview(ref, raw, guest=guest)
-        if guest or not include_activity:
+        limited = guest or raw.get("access") == "limited"
+        preview = _map_preview(ref, raw, guest=limited)
+        if limited or not include_activity:
             return preview
         try:
             rows = await self._client.ticket_activity(ticket_id, access_token=access_token)
@@ -120,6 +142,8 @@ class DioDeskItsmAdapter:
         access_token: str,
     ) -> ResourceAttachmentAccessDTO:
         raw = await self._client.get_ticket(ticket_id, access_token=access_token)
+        if raw.get("access") == "limited":
+            raise ItsmForbiddenError("Only a limited ticket preview is available.")
         if not any(item.get("id") == str(attachment_id) for item in raw.get("attachments", [])):
             raise ItsmNotFoundError("Attachment not found on this ticket.")
         url = await self._client.attachment_download(attachment_id, access_token=access_token)

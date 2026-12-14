@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.itsm import ContextLink
@@ -42,6 +42,11 @@ class ContextLinkMapper:
 class SqlAlchemyContextLinkRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def lock_ticket(self, *, organization_id: UUID, ticket_id: UUID) -> None:
+        # There may be no context_links row to lock on the first request.
+        key = f"dio-desk:ticket:{organization_id}:{ticket_id}"
+        await self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
     async def create(self, entity: ContextLink) -> ContextLink:
         model = ContextLinkMapper.to_model(entity)

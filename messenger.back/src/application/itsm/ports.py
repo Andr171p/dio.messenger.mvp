@@ -2,7 +2,22 @@ from typing import Any, Protocol
 
 from uuid import UUID
 
-from src.application.itsm.dtos import ResourceActionResultDTO, ResourcePreviewDTO, ResourceReference
+from src.application.itsm.dtos import (
+    ResourceActionResultDTO,
+    ResourcePreviewDTO,
+    ResourceReference,
+    TicketAccessDTO,
+)
+
+
+class TicketAccessResolver(Protocol):
+    async def ticket_access(
+        self,
+        ticket_id: UUID,
+        *,
+        access_token: str,
+        participant_ids: frozenset[UUID] = frozenset(),
+    ) -> TicketAccessDTO: ...
 
 
 class ResourcePreviewResolver(Protocol):

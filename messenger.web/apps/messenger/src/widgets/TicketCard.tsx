@@ -17,11 +17,13 @@ export function TicketCard({
   number?: string | null;
   conversationId: string;
 }) {
-  const { http } = useRuntime();
+  const { http, accountKey } = useRuntime();
   const preview = useQuery({
-    queryKey: ["ticket-card", conversationId, uuid ?? number],
+    queryKey: ["ticket-card", accountKey, conversationId, uuid ?? number],
     enabled: !!http && !!uuid,
     staleTime: 30_000,
+    refetchInterval: 60_000,
+    gcTime: 0,
     queryFn: () => {
       const params = new URLSearchParams({
         provider: DIODESK_PROVIDER,
@@ -43,7 +45,9 @@ export function TicketCard({
   const assignee =
     data?.assigneeDisplayName || (data?.assigneeId && profile.data?.[data.assigneeId]);
   const deskUrl =
-    data?.access === "full" && ticketNumber ? getDeskTicketUrl(ticketNumber) : undefined;
+    data?.access === "full" && ticketNumber
+      ? getDeskTicketUrl(ticketNumber)
+      : undefined;
   const unavailable = preview.isError || preview.data?.access === "denied";
 
   return (
