@@ -6,10 +6,102 @@ import { takeTarget } from "./target.js";
 import { base, restore, supported, type Preferences } from "./browser.js";
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const baseTitle = "DIO Messenger";
+const defaultIcon = `${import.meta.env.BASE_URL}brand/dios-mark.png`;
+let unreadIconPromise: Promise<string> | undefined;
+let iconToken = 0;
+
+function getUnreadIcon(): Promise<string> {
+  unreadIconPromise ??= new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 64;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(defaultIcon);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, size, size);
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.beginPath();
+      ctx.arc(50, 50, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
+      ctx.beginPath();
+      ctx.arc(50, 50, 11.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ef4444";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.onerror = () => {
+      unreadIconPromise = undefined;
+      resolve(defaultIcon);
+    };
+    img.src = defaultIcon;
+  });
+  return unreadIconPromise;
+}
+
+function setIconHref(href: string) {
+  let icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!icon) {
+    icon = document.createElement("link");
+    icon.rel = "icon";
+    icon.type = "image/png";
+    document.head.append(icon);
+  }
+  if (icon.getAttribute("href") !== href) icon.setAttribute("href", href);
+}
+
+function setTabIndicator(unread: number) {
+  const title =
+    unread > 0 ? `(${unread > 99 ? "99+" : unread}) ${baseTitle}` : baseTitle;
+  if (document.title !== title) document.title = title;
+  const token = ++iconToken;
+  if (unread > 0) {
+    void getUnreadIcon().then((href) => {
+      if (token === iconToken) setIconHref(href);
+    });
+  } else {
+    setIconHref(defaultIcon);
+  }
+  if ("setAppBadge" in navigator) {
+    void (unread > 0 ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(
+      () => undefined,
+    );
+  }
+}
 
 export function useNotifications(conversationId: string | null) {
   const { http, db, sync, accountKey, syncStatus } = useRuntime();
+  const mutedChats = useUiStore((s) => s.mutedChats);
   const synchronized = Boolean(syncStatus.lastSyncAt);
+  const unreadTotal = useLiveQuery(async () => {
+    if (!db || !accountKey) return 0;
+    const chats = await db.conversations
+      .where("accountKey")
+      .equals(accountKey)
+      .toArray();
+    return chats.reduce(
+      (sum, chat) =>
+        mutedChats[`${accountKey}:${chat.id}`]
+          ? sum
+          : sum + Math.max(0, chat.unreadCount ?? 0),
+      0,
+    );
+  }, [db, accountKey, mutedChats]);
+
+  useEffect(() => {
+    setTabIndicator(unreadTotal ?? 0);
+  }, [unreadTotal]);
+
+  useEffect(() => () => setTabIndicator(0), []);
   useEffect(() => {
     if (!http || !accountKey || !supported()) return;
     void restore(http, accountKey).catch(() => undefined);

@@ -11,7 +11,7 @@ test("registers after explicit consent and disconnects before logout", async ({
   const endpoint = "https://fcm.googleapis.com/fcm/send/fixture";
   const calls: string[] = [];
   await context.addInitScript(
-    ({ userId, endpoint }) => {
+    ({ userId, endpoint, failFirstWorkerStart }) => {
       localStorage.setItem(
         "dio-messenger:auth",
         JSON.stringify({
@@ -26,9 +26,7 @@ test("registers after explicit consent and disconnects before logout", async ({
       let permission: NotificationPermission = "default";
       Object.defineProperty(Notification, "permission", { get: () => permission });
       Notification.requestPermission = async () => {
-        localStorage.setItem("fixture.prompt", "yes");
-        permission = "granted";
-        return permission;
+        throw new Error("Permission must be requested by PushManager.subscribe");
       };
       const device = {
         toJSON: () => ({ endpoint, keys: { auth: "fixture", p256dh: "fixture" } }),
@@ -43,12 +41,32 @@ test("registers after explicit consent and disconnects before logout", async ({
       });
       Object.defineProperty(PushManager.prototype, "subscribe", {
         value: async () => {
+          if (!navigator.userActivation.isActive)
+            throw new Error("User gesture required");
+          localStorage.setItem("fixture.prompt", "yes");
+          permission = "granted";
           active = true;
           return device;
         },
       });
+      if (failFirstWorkerStart) {
+        const registerWorker = navigator.serviceWorker.register.bind(
+          navigator.serviceWorker,
+        );
+        navigator.serviceWorker.register = (...args) => {
+          if (!sessionStorage.getItem("fixture.workerAttempt")) {
+            sessionStorage.setItem("fixture.workerAttempt", "failed");
+            return Promise.reject(new Error("Service Worker failed once"));
+          }
+          return registerWorker(...args);
+        };
+      }
     },
-    { userId, endpoint },
+    {
+      userId,
+      endpoint,
+      failFirstWorkerStart: process.env.PLAYWRIGHT_PRODUCTION !== "1",
+    },
   );
   await context.routeWebSocket("**/v1/ws?*", () => {});
   await context.route("**/v1/**", async (route) => {
@@ -83,6 +101,12 @@ test("registers after explicit consent and disconnects before logout", async ({
   await page.getByRole("button", { name: "Уведомления", exact: true }).click();
   const button = page.getByRole("button", { name: "Включить уведомления" });
   await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
+  if (process.env.PLAYWRIGHT_PRODUCTION !== "1") {
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("fixture.workerAttempt")))
+      .toBe("failed");
+  }
   expect(await page.evaluate(() => localStorage.getItem("fixture.prompt"))).toBeNull();
   await button.click();
   await expect(page.getByText("Браузер подписан на уведомления.")).toBeVisible();

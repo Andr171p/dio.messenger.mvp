@@ -29,6 +29,12 @@ import { reportFailure, reportTiming } from "../telemetry.js";
 
 import { getRuntimeConfig } from "../runtimeConfig.js";
 
+interface IncomingMessage {
+  accountKey: string;
+  conversationId: string;
+  messageId: string;
+}
+
 interface RuntimeContextValue {
   db: MessengerDatabase | null;
   sync: SyncEngine | null;
@@ -37,6 +43,7 @@ interface RuntimeContextValue {
   desk: HttpClient | null;
   media: MediaUploadManager | null;
   accountKey: string | null;
+  incomingMessage: IncomingMessage | null;
 }
 
 const RuntimeContext = createContext<RuntimeContextValue | null>(null);
@@ -47,6 +54,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const { session, adapter, isAuthenticated } = useAuth();
   const queries = useQueryClient();
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(idleStatus);
+  const [incomingMessage, setIncomingMessage] = useState<IncomingMessage | null>(null);
   const [runtime, setRuntime] = useState<{
     db: MessengerDatabase | null;
     sync: SyncEngine | null;
@@ -149,6 +157,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       userId: session.userId,
       onFailure: reportFailure,
       onTiming: reportTiming,
+      onIncomingMessage: (conversationId, messageId) => {
+        if (!lifetime.signal.aborted && document.visibilityState === "visible")
+          setIncomingMessage({ accountKey, conversationId, messageId });
+      },
       onAccessRevoked: (conversationId) => {
         const ui = useUiStore.getState();
         if (ui.selectedConversationId === conversationId)
@@ -246,6 +258,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     desk: runtime.desk,
     media: runtime.media,
     accountKey: runtime.accountKey,
+    incomingMessage:
+      incomingMessage?.accountKey === runtime.accountKey ? incomingMessage : null,
   };
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;

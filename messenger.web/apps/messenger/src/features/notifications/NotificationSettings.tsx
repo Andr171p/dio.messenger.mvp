@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Icon } from "@dio/messenger-ui";
+import { HttpError } from "@dio/messenger-core";
 import { useRuntime } from "../../app/providers/RuntimeProvider.js";
 import { useUiStore } from "../../stores/uiStore.js";
 import { ChatDialog } from "../../widgets/ChatDialog.js";
@@ -9,6 +10,7 @@ import {
   disable,
   enable,
   enabled,
+  preparePushWorker,
   savePreferences,
   supported,
   type Preferences,
@@ -61,6 +63,13 @@ function SettingsDialog({ close }: { close: () => void }) {
       ]),
   });
   const denied = supported() && Notification.permission === "denied";
+  const worker = useQuery({
+    queryKey: ["notification-worker"],
+    queryFn: preparePushWorker,
+    enabled: supported() && !denied && !!data?.[0].publicKey,
+    retry: false,
+    staleTime: Infinity,
+  });
   async function toggleDevice() {
     if (!http || !accountKey || !data) return;
     setBusy(true);
@@ -68,25 +77,41 @@ function SettingsDialog({ close }: { close: () => void }) {
     try {
       if (active) await disable(http, accountKey);
       else {
+        const registration = worker.data ?? (await worker.refetch()).data;
+        if (!registration) {
+          setError(
+            "Сервис уведомлений не запустился. Нажмите кнопку, чтобы повторить.",
+          );
+          return;
+        }
+        if (!worker.data && navigator.userActivation?.isActive === false) {
+          setError("Сервис готов. Нажмите «Включить уведомления» ещё раз.");
+          return;
+        }
+        await enable(http, accountKey, data[0].publicKey, registration);
         const overrides = { ...data[1].conversations };
         const prefix = accountKey + ":";
         for (const [key, muted] of Object.entries(useUiStore.getState().mutedChats)) {
           if (muted && key.startsWith(prefix))
             overrides[key.slice(prefix.length)] ??= "muted";
         }
-        await enable(http, accountKey, data[0].publicKey);
         if (
           Object.keys(overrides).length >
           Object.keys(data[1].conversations ?? {}).length
         )
           await savePreferences(http, { conversations: overrides });
       }
-    } catch {
-      setError(
-        Notification.permission === "granted"
-          ? "Не удалось изменить подписку. Проверьте подключение и повторите попытку."
-          : "Разрешение не получено.",
-      );
+    } catch (failure) {
+      if (failure instanceof DOMException && failure.name === "NotAllowedError")
+        setError("Браузер не разрешил уведомления. Проверьте разрешения сайта.");
+      else if (
+        (failure instanceof DOMException && failure.name === "InvalidStateError") ||
+        (failure instanceof HttpError && failure.status === 409)
+      )
+        setError("Прежняя подписка сброшена. Нажмите «Включить уведомления» ещё раз.");
+      else if (failure instanceof DOMException)
+        setError("Браузер не смог создать подписку. Повторите попытку.");
+      else setError("Не удалось сохранить подписку в Messenger. Повторите попытку.");
     } finally {
       setActive(enabled(accountKey));
       setBusy(false);
@@ -126,7 +151,11 @@ function SettingsDialog({ close }: { close: () => void }) {
                   disabled={busy}
                   onClick={() => void toggleDevice()}
                 >
-                  {active ? "Отключить на устройстве" : "Включить уведомления"}
+                  {busy
+                    ? "Подождите…"
+                    : active
+                      ? "Отключить на устройстве"
+                      : "Включить уведомления"}
                 </Button>
               </>
             )}

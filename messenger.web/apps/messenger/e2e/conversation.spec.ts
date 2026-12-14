@@ -1037,6 +1037,77 @@ test("получает новое сообщение и реакцию, приш
   });
 });
 
+test("показывает уведомление в списке чатов без браузерной подписки", async ({
+  page,
+}) => {
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/v1/ws?*", (route) => {
+    socket = route;
+  });
+  let live = false;
+  const messageId = "01000000-0000-4000-8000-000000000084";
+  const payload = {
+    conversationId: chatId,
+    eventSeq: 82,
+    messageId,
+    senderId: source.senderId,
+    createdSeq: 82,
+    createdAt: new Date().toISOString(),
+    content: { blocks: [{ type: "text", text: "Сообщение для уведомления" }] },
+  };
+  await page.route("**/v1/notifications/preferences", (route) =>
+    route.fulfill({ json: { enabled: true, groupMessages: true } }),
+  );
+  await page.route("**/v1/conversations/" + chatId + "/events?*", (route) =>
+    route.fulfill({
+      json:
+        live && new URL(route.request().url()).searchParams.get("afterSeq") === "81"
+          ? [
+              {
+                id: messageId,
+                conversationId: chatId,
+                seq: 82,
+                type: "message.created",
+                payload,
+              },
+            ]
+          : [],
+    }),
+  );
+  await page.route("**/v1/conversations/" + chatId + "/read-cursor", (route) =>
+    route.fulfill({
+      json: { lastReadMessageSeq: route.request().postDataJSON().lastReadMessageSeq },
+    }),
+  );
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /Дежурная смена/ })).toBeVisible();
+  await expect(page).toHaveTitle("DIO Messenger");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    "/brand/dios-mark.png",
+  );
+  await expect.poll(() => !!socket).toBe(true);
+  live = true;
+  socket!.send(JSON.stringify({ type: "message.created", payload }));
+  const notice = page.getByRole("complementary", { name: "Уведомление о сообщении" });
+  await expect(notice.getByRole("status")).toContainText("Новое сообщение");
+  await expect(page).toHaveTitle("(1) DIO Messenger");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    /^data:image\/png;base64,/,
+  );
+  await notice.getByRole("button", { name: "Открыть", exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(
+    page.getByRole("main").getByText("Сообщение для уведомления"),
+  ).toBeVisible();
+  await expect(page).toHaveTitle("DIO Messenger");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    "/brand/dios-mark.png",
+  );
+});
+
 test("оставляет фокус в редакторе после отправки и показывает оформление столбцом", async ({
   page,
 }) => {

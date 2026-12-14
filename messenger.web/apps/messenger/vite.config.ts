@@ -78,6 +78,13 @@ export default defineConfig(({ command, mode }) => {
           background_color: "#222222",
           display: "standalone",
           start_url: "/",
+          icons: [
+            {
+              src: "/brand/dios-mark.png",
+              sizes: "1024x1024",
+              type: "image/png",
+            },
+          ],
         },
         workbox: {
           clientsClaim: true,

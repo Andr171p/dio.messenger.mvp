@@ -73,25 +73,44 @@ async function register(
   localStorage.setItem(bindingKey, JSON.stringify({ id, accountKey }));
 }
 
-export async function enable(http: HttpClient, accountKey: string, publicKey: string) {
-  if (
-    Notification.permission === "denied" ||
-    (await Notification.requestPermission()) !== "granted"
-  )
-    throw new Error("permission");
-  if (import.meta.env.DEV)
-    await navigator.serviceWorker.register("/notifications-sw.js");
-  const registration = await Promise.race([
-    navigator.serviceWorker.ready,
-    new Promise<never>((_, reject) =>
-      window.setTimeout(() => reject(new Error("worker")), 10000),
-    ),
-  ]);
-  const previous = await registration.pushManager.getSubscription();
-  if (previous && !enabled(accountKey)) await previous.unsubscribe();
-  const subscription = await registration.pushManager.subscribe({
+export async function preparePushWorker() {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      navigator.serviceWorker
+        .register(
+          import.meta.env.DEV
+            ? "/notifications-sw.js"
+            : `${import.meta.env.BASE_URL}sw.js`,
+          { updateViaCache: "none" },
+        )
+        .then(() => navigator.serviceWorker.ready),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("worker")), 10000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function enable(
+  http: HttpClient,
+  accountKey: string,
+  publicKey: string,
+  registration: ServiceWorkerRegistration,
+) {
+  // Safari needs subscribe to run directly within the button's activation.
+  const pending = registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: publicKey,
+  });
+  const subscription = await pending.catch(async (error: unknown) => {
+    if (error instanceof DOMException && error.name === "InvalidStateError") {
+      const previous = await registration.pushManager.getSubscription();
+      if (previous) await previous.unsubscribe();
+    }
+    throw error;
   });
   try {
     await register(http, accountKey, subscription);
