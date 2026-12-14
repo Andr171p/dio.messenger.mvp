@@ -32,6 +32,7 @@ export {
 export { sendMessage, type SendMessageInput } from "./commands/sendMessage.js";
 export { editMessage, type EditMessageInput } from "./commands/editMessage.js";
 export { deleteMessage, type DeleteMessageInput } from "./commands/deleteMessage.js";
+export { recomputeConversationPreview } from "./commands/conversationPreview.js";
 export { toggleReaction, type ToggleReactionInput } from "./commands/toggleReaction.js";
 export { pinMessage, type PinMessageInput } from "./commands/pinMessage.js";
 export { markConversationRead } from "./commands/readCursor.js";

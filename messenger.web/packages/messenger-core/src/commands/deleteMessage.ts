@@ -2,6 +2,7 @@ import { readMessageBlocks } from "../content/blocks.js";
 import type { MediaUploadManager } from "../media/MediaUploadManager.js";
 import type { AccountKey } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
+import { recomputeConversationPreview } from "./conversationPreview.js";
 
 export interface DeleteMessageInput {
   conversationId: string;
@@ -59,6 +60,7 @@ export async function deleteMessage(
     for (const uploadId of uploadIds) {
       input.media?.cancel(uploadId);
     }
+    await recomputeConversationPreview(db, accountKey, input.conversationId);
     return;
   }
 
@@ -91,4 +93,6 @@ export async function deleteMessage(
       },
     });
   });
+
+  await recomputeConversationPreview(db, accountKey, input.conversationId);
 }

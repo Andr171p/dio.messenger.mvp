@@ -1,4 +1,5 @@
 import { projectContent, projectMessage } from "./projectMessage.js";
+import { recomputeConversationPreview } from "../commands/conversationPreview.js";
 import type { AccountKey, ConversationEvent } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
 
@@ -109,6 +110,7 @@ export async function applyEventProjection(
         forwardedFrom: undefined,
         content: "",
       });
+      await recomputeConversationPreview(db, accountKey, event.conversationId);
       break;
     }
     case "reaction.added":

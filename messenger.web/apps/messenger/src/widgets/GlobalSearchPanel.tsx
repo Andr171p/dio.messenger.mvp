@@ -1,12 +1,38 @@
 import { chatTitle } from "../features/conversation/profiles.js";
 import { Button, Icon, Spinner } from "@dio/messenger-ui";
 import type { Conversation } from "@dio/messenger-core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { useMessageSearch } from "../features/search/useMessageSearch.js";
 import { useUiStore } from "../stores/uiStore.js";
+import { MessageInline, maskSpoilers } from "./MessageFormatting.js";
 import styles from "./GlobalSearchPanel.module.css";
+
+function SearchSnippet({ text }: { text: string }) {
+  const masked = maskSpoilers(text);
+  const segments: ReactNode[] = [];
+  const highlight = /<b>([\s\S]*?)<\/b>/g;
+  let cursor = 0;
+  let key = 0;
+  for (let match = highlight.exec(masked); match; match = highlight.exec(masked)) {
+    if (match.index > cursor) {
+      segments.push(
+        <MessageInline key={key++} text={masked.slice(cursor, match.index)} />,
+      );
+    }
+    segments.push(
+      <strong key={key++}>
+        <MessageInline text={match[1]!} />
+      </strong>,
+    );
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < masked.length) {
+    segments.push(<MessageInline key={key++} text={masked.slice(cursor)} />);
+  }
+  return <>{segments}</>;
+}
 
 export function GlobalSearchPanel() {
   const scope = useUiStore((s) => s.searchConversationId);
@@ -112,7 +138,9 @@ export function GlobalSearchPanel() {
                 openChat(hit.conversationId, { id: hit.messageId, seq: hit.createdSeq })
               }
             >
-              <span className={styles.snippet}>{hit.snippet}</span>
+              <span className={styles.snippet}>
+                <SearchSnippet text={hit.snippet} />
+              </span>
               <span className={styles.meta}>
                 {chatTitle(
                   conversations.find((chat) => chat.id === hit.conversationId),
