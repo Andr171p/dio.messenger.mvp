@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from . import (
     audit,
     conversations,
+    desk,
     itsm,
     links,
     media,
@@ -34,6 +35,7 @@ router.include_router(search.router)
 router.include_router(sync.router)
 router.include_router(ws_tickets.router)
 router.include_router(itsm.router)
+router.include_router(desk.router)
 router.include_router(links.router)
 
 __all__ = ["router"]

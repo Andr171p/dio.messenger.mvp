@@ -6,6 +6,7 @@ from typing import Any
 
 import re
 from http import HTTPStatus
+from urllib.parse import urlencode
 from uuid import UUID
 
 import aiohttp
@@ -25,6 +26,7 @@ class DioDeskTicketsClient:
         base = desk.base_url or iam.base_url
         self._base_url = str(base).rstrip("/")
         self._timeout = aiohttp.ClientTimeout(total=desk.timeout)
+        self._messenger_enabled = desk.messenger_enabled
         self._session: aiohttp.ClientSession | None = None
 
     async def _session_get(self) -> aiohttp.ClientSession:
@@ -42,11 +44,27 @@ class DioDeskTicketsClient:
         self._session = None
 
     async def get_ticket(self, ticket_id: UUID, *, access_token: str) -> dict[str, Any]:
+        if self._messenger_enabled:
+            return await self.messenger_preview(ticket_id, access_token=access_token)
         return await self._request(
             "GET",
             f"/api/v1/tickets/{ticket_id}",
             access_token=access_token,
         )
+
+    async def messenger_preview(
+        self,
+        ticket_id: UUID,
+        *,
+        access_token: str,
+        participant_ids: frozenset[UUID] = frozenset(),
+    ) -> dict[str, Any]:
+        if not self._messenger_enabled:
+            raise ItsmForbiddenError("DIO Desk integration is disabled.")
+        path = f"/api/v1/tickets/{ticket_id}/messenger/preview"
+        if participant_ids:
+            path += "?" + urlencode([("participant_ids", str(uid)) for uid in sorted(participant_ids)])
+        return await self._request("GET", path, access_token=access_token)
 
     async def create_ticket(self, payload: dict[str, Any], *, access_token: str) -> dict[str, Any]:
         return await self._request(
@@ -176,5 +194,5 @@ class DioDeskTicketsClient:
                 return body
         except ItsmForbiddenError, ItsmNotFoundError, ItsmProviderError:
             raise
-        except aiohttp.ClientError as exc:
+        except (aiohttp.ClientError, TimeoutError) as exc:
             raise ItsmProviderError("DioDesk tickets API unreachable.") from exc

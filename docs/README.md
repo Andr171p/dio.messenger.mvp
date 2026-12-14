@@ -6,6 +6,7 @@
 ## С чего начать
 
 - [Деплой пилота и проверка запуска](operations/PILOT_DEPLOYMENT.md).
+- [План внедрения функций и настройка интеграции с DIO Desk](operations/DESK_INTEGRATION.md).
 
 1. [**architecture/ARCHITECTURE.md**](architecture/ARCHITECTURE.md) — единый полный документ: идея продукта, scope, стек, схема данных, DDD, realtime, sync, offline-first, outbox, безопасность, ITSM, масштабирование и открытые вопросы.
 2. [**development/IMPLEMENTATION_PLAN.md**](development/IMPLEMENTATION_PLAN.md) — порядок работ, контрактные вехи и критерии готовности.

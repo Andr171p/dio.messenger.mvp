@@ -38,15 +38,16 @@ export function ContextResourcePanel() {
   const setOpen = useUiStore((s) => s.setContextDrawerOpen);
   const setResource = useUiStore((s) => s.setContextResource);
   const setMobilePane = useUiStore((s) => s.setMobilePane);
-  const { http } = useRuntime();
+  const { http, accountKey } = useRuntime();
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const apiResourceId = resourceUuid ?? resourceId;
 
   const preview = useQuery({
-    queryKey: ["resource-preview", apiResourceId, conversationId],
+    queryKey: ["resource-preview", accountKey, apiResourceId, conversationId],
     enabled: !!http && !!apiResourceId && !!open,
     refetchOnMount: "always",
+    refetchInterval: 60_000,
     queryFn: async () => {
       let id = resourceUuid ?? undefined;
       if (!id && conversationId && resourceId) {
@@ -70,7 +71,9 @@ export function ContextResourcePanel() {
     },
   });
   const data =
-    !preview.isError && preview.data?.access !== "denied" ? preview.data : undefined;
+    !preview.isError && !preview.isFetching && preview.data?.access !== "denied"
+      ? preview.data
+      : undefined;
   const profiles = useDirectoryProfiles(
     !!data?.assigneeId && !data.assigneeDisplayName,
   );
