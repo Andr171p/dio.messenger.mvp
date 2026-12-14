@@ -21,6 +21,8 @@ const RECENT_MESSAGES = 150;
 
 function statusLabel(status: LocalMessage["sendStatus"]): string {
   switch (status) {
+    case "uploading":
+      return "";
     case "queued":
       return "В очереди";
     case "sending":

@@ -1,7 +1,6 @@
 import {
   getInlineMediaPresentation,
   type Draft,
-  type MediaUploadJob,
   type MediaUploadManager,
 } from "@dio/messenger-core";
 import { Button, Icon, IconButton } from "@dio/messenger-ui";
@@ -9,12 +8,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import styles from "./AttachmentDialog.module.css";
 
 type Attachment = NonNullable<Draft["attachments"]>[number];
+export type FileDimensions = { width: number; height: number };
 
 export function AttachmentDialog({
-  threadId,
-  conversationId,
   media,
   files,
+  stagedUploadIds,
   saved,
   caption,
   selectionError,
@@ -22,15 +21,12 @@ export function AttachmentDialog({
   onFileSelection,
   onRemoveFile,
   onRemoveSaved,
-  onUploaded,
-  onDiscardUploads,
-  onClose,
+  onCancel,
   onSend,
 }: {
-  conversationId: string;
-  threadId?: string;
   media: MediaUploadManager;
   files: File[];
+  stagedUploadIds: ReadonlyMap<File, string>;
   saved: Attachment[];
   caption: string;
   selectionError: string | null;
@@ -38,22 +34,21 @@ export function AttachmentDialog({
   onFileSelection: (input: HTMLInputElement) => void;
   onRemoveFile: (file: File) => void;
   onRemoveSaved: (attachment: Attachment) => void;
-  onUploaded: (attachment: Attachment) => void;
-  onDiscardUploads: (assetIds: string[]) => void;
-  onClose: () => void;
-  onSend: (attachments: Attachment[]) => Promise<boolean>;
+  onCancel: () => void;
+  onSend: (options: {
+    asDocument: boolean;
+    dimensions: ReadonlyMap<File, FileDimensions>;
+  }) => Promise<boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const captionInput = useRef<HTMLTextAreaElement>(null);
-  const uploads = useRef(new Map<File, string>());
+  const dimensions = useRef(new Map<File, FileDimensions>());
   const [source, setSource] = useState<{ file: File; url: string }>();
   const [asDocument, setAsDocument] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [canChangeMode, setCanChangeMode] = useState(true);
-  const [error, setError] = useState<{ message: string; blocked?: boolean }>();
+  const [error, setError] = useState<string>();
+  const [blockedError, setBlockedError] = useState<string>();
   const sendLock = useRef(false);
-  const abort = useRef<AbortController>(null);
   const titleId = useId();
   const captionId = useId();
   const visualFiles = files.filter((file) => getInlineMediaPresentation(file.type));
@@ -70,15 +65,12 @@ export function AttachmentDialog({
       : "Отправить вложения";
 
   useEffect(() => {
-    const controller = new AbortController();
-    abort.current = controller;
     dialog.current?.showModal();
     captionInput.current?.focus();
     captionInput.current?.setSelectionRange(
       captionInput.current.value.length,
       captionInput.current.value.length,
     );
-    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -88,103 +80,68 @@ export function AttachmentDialog({
     return () => URL.revokeObjectURL(url);
   }, [preview]);
 
-  function remove(file: File) {
-    const jobId = uploads.current.get(file);
-    if (jobId) {
-      discardUploads([jobId]);
-      uploads.current.delete(file);
-      setCanChangeMode(uploads.current.size === 0);
+  useEffect(() => {
+    const checkStaged = () => {
+      let nextBlocked: string | undefined;
+      for (const file of files) {
+        const jobId = stagedUploadIds.get(file);
+        if (!jobId) continue;
+        const job = media.getJob(jobId);
+        if (job?.status === "failed" && !job.retryable) {
+          nextBlocked = `${file.name} · ${job.error ?? "Ошибка загрузки"}. Удалите файл из вложений.`;
+          break;
+        }
+      }
+      setBlockedError(nextBlocked);
+    };
+    checkStaged();
+    return media.subscribe(checkStaged);
+  }, [files, stagedUploadIds, media]);
+
+  function recordDimensions(file: File, width: number, height: number) {
+    if (width > 0 && height > 0) {
+      dimensions.current.set(file, { width, height });
     }
+  }
+
+  function remove(file: File) {
+    dimensions.current.delete(file);
     setError(undefined);
     onRemoveFile(file);
   }
 
   function cancel() {
     if (sendLock.current) return;
-    discardUploads([...uploads.current.values()]);
-    onClose();
-  }
-
-  function discardUploads(ids: string[]) {
-    const assetIds = media
-      .getJobs()
-      .flatMap((job) =>
-        ids.includes(job.id) && job.status === "ready" && job.assetId
-          ? [job.assetId]
-          : [],
-      );
-    for (const id of ids) media.dismiss(id);
-    if (assetIds.length) onDiscardUploads(assetIds);
+    onCancel();
   }
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const signal = abort.current?.signal;
     if (
       sendLock.current ||
-      error?.blocked ||
-      !signal ||
+      blockedError ||
       (!files.length && !saved.length)
-    )
+    ) {
       return;
+    }
     sendLock.current = true;
-    setBusy(true);
     setError(undefined);
     try {
-      const results = await Promise.all(
-        files.map(async (file): Promise<MediaUploadJob> => {
-          let id = uploads.current.get(file);
-          if (id) {
-            media.retry(id);
-          } else {
-            id = await media.enqueue(file, conversationId, {
-              threadId,
-              presentation: asDocument ? "file" : getInlineMediaPresentation(file.type),
-            });
-            uploads.current.set(file, id);
-          }
-          const job = await waitForUpload(media, id, signal);
-          signal.throwIfAborted();
-          const attachment = toAttachment(job);
-          if (attachment) onUploaded(attachment);
-          return job;
-        }),
-      );
-      signal.throwIfAborted();
-      const failed =
-        results.find((job) => job.status === "failed" && !job.retryable) ??
-        results.find((job) => job.status === "failed");
-      if (failed) {
-        const nextStep = failed.retryable
-          ? "Повторите отправку."
-          : "Удалите файл из вложений.";
-        setError({
-          message: `${failed.file.name} · ${failed.error ?? "Ошибка загрузки"}. ${nextStep}`,
-          blocked: !failed.retryable,
-        });
-        return;
-      }
-      const uploaded = results.map(toAttachment).filter((item) => item !== undefined);
-      if (await onSend([...saved, ...uploaded])) {
-        for (const id of uploads.current.values()) media.dismiss(id);
-        onClose();
-      } else {
-        setError({
-          message: "Не удалось сохранить сообщение для отправки. Повторите отправку.",
-        });
+      const ok = await onSend({
+        asDocument,
+        dimensions: new Map(dimensions.current),
+      });
+      if (!ok) {
+        setError("Не удалось сохранить сообщение для отправки. Повторите отправку.");
       }
     } catch {
-      if (!signal.aborted) {
-        setError({ message: "Не удалось загрузить вложения. Повторите отправку." });
-      }
+      setError("Не удалось подготовить вложения. Повторите отправку.");
     } finally {
       sendLock.current = false;
-      if (!signal.aborted) {
-        setCanChangeMode(uploads.current.size === 0);
-        setBusy(false);
-      }
     }
   }
+
+  const alertMessage = blockedError ?? error ?? selectionError;
 
   return (
     <dialog
@@ -211,19 +168,37 @@ export function AttachmentDialog({
             label="Закрыть"
             size="sm"
             onClick={cancel}
-            disabled={busy}
           />
         </header>
         {preview ? (
           <div className={styles.preview}>
             {source?.file === preview ? (
               getInlineMediaPresentation(preview.type) === "video" ? (
-                <video controls playsInline preload="metadata" src={source.url} />
+                <video
+                  controls
+                  playsInline
+                  preload="metadata"
+                  src={source.url}
+                  onLoadedMetadata={(event) =>
+                    recordDimensions(
+                      preview,
+                      event.currentTarget.videoWidth,
+                      event.currentTarget.videoHeight,
+                    )
+                  }
+                />
               ) : (
                 <img
                   src={source.url}
                   alt={preview.name}
                   data-png={preview.type === "image/png" || undefined}
+                  onLoad={(event) =>
+                    recordDimensions(
+                      preview,
+                      event.currentTarget.naturalWidth,
+                      event.currentTarget.naturalHeight,
+                    )
+                  }
                 />
               )
             ) : null}
@@ -233,7 +208,10 @@ export function AttachmentDialog({
           <ul className={styles.files}>
             {files.map((file, index) => (
               <li key={index} className={styles.file}>
-                <FileThumbnail file={file} />
+                <FileThumbnail
+                  file={file}
+                  onDimensions={(w, h) => recordDimensions(file, w, h)}
+                />
                 <span className={styles.fileName}>
                   <strong>{file.name}</strong>
                   <small>{formatSize(file.size)}</small>
@@ -242,7 +220,6 @@ export function AttachmentDialog({
                   icon="close"
                   label={`Убрать ${file.name}`}
                   size="sm"
-                  disabled={busy}
                   onClick={() => remove(file)}
                 />
               </li>
@@ -257,7 +234,6 @@ export function AttachmentDialog({
                   icon="close"
                   label={`Убрать ${attachment.label}`}
                   size="sm"
-                  disabled={busy}
                   onClick={() => onRemoveSaved(attachment)}
                 />
               </li>
@@ -273,7 +249,6 @@ export function AttachmentDialog({
               icon="close"
               label={`Убрать ${preview.name}`}
               size="sm"
-              disabled={busy}
               onClick={() => remove(preview)}
             />
           </div>
@@ -284,7 +259,6 @@ export function AttachmentDialog({
               type="checkbox"
               checked={asDocument}
               onChange={(event) => setAsDocument(event.target.checked)}
-              disabled={busy || !canChangeMode}
             />
             Отправить как {visualFiles.length > 1 ? "файлы" : "файл"}
           </label>
@@ -296,7 +270,6 @@ export function AttachmentDialog({
             ref={captionInput}
             value={caption}
             placeholder="Добавить подпись…"
-            readOnly={busy}
             rows={2}
             onChange={(event) => onCaptionChange(event.target.value)}
             onKeyDown={(event) => {
@@ -311,32 +284,23 @@ export function AttachmentDialog({
             }}
           />
         </div>
-        {busy ? (
-          <p className={styles.note} role="status">
-            Загрузка и проверка вложений…
-          </p>
-        ) : null}
-        {error || selectionError ? (
+        {alertMessage ? (
           <p className={styles.note} role="alert">
-            {error?.message ?? selectionError}
+            {alertMessage}
           </p>
         ) : null}
         <footer className={styles.actions}>
-          <Button
-            variant="ghost"
-            onClick={() => fileInput.current?.click()}
-            disabled={busy}
-          >
+          <Button variant="ghost" onClick={() => fileInput.current?.click()}>
             <Icon name="attach" size={16} /> Добавить
           </Button>
-          <Button variant="secondary" onClick={cancel} disabled={busy}>
+          <Button variant="secondary" onClick={cancel}>
             Отмена
           </Button>
           <Button
             type="submit"
-            disabled={busy || error?.blocked || !(files.length || saved.length)}
+            disabled={!!blockedError || !(files.length || saved.length)}
           >
-            {error && !error.blocked ? "Повторить" : "Отправить"}
+            Отправить
           </Button>
         </footer>
       </form>
@@ -344,15 +308,13 @@ export function AttachmentDialog({
   );
 }
 
-function toAttachment(job: MediaUploadJob): Attachment | undefined {
-  if (job.status !== "ready" || !job.assetId) return undefined;
-  return {
-    label: job.file.name,
-    block: { type: "media", assetId: job.assetId, presentation: job.presentation },
-  };
-}
-
-function FileThumbnail({ file }: { file: File }) {
+function FileThumbnail({
+  file,
+  onDimensions,
+}: {
+  file: File;
+  onDimensions: (width: number, height: number) => void;
+}) {
   const [source, setSource] = useState<string>();
   useEffect(() => {
     if (getInlineMediaPresentation(file.type) !== "image") return;
@@ -364,39 +326,22 @@ function FileThumbnail({ file }: { file: File }) {
   return (
     <span className={styles.fileIcon}>
       {source && getInlineMediaPresentation(file.type) === "image" ? (
-        <img src={source} alt="" data-png={file.type === "image/png" || undefined} />
+        <img
+          src={source}
+          alt=""
+          data-png={file.type === "image/png" || undefined}
+          onLoad={(event) =>
+            onDimensions(
+              event.currentTarget.naturalWidth,
+              event.currentTarget.naturalHeight,
+            )
+          }
+        />
       ) : (
         <Icon name="file" size={21} />
       )}
     </span>
   );
-}
-
-function waitForUpload(
-  media: MediaUploadManager,
-  id: string,
-  signal: AbortSignal,
-): Promise<MediaUploadJob> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const stop = () => {
-      unsubscribe();
-      signal.removeEventListener("abort", abort);
-    };
-    const abort = () => {
-      stop();
-      reject(signal.reason);
-    };
-    const check = () => {
-      const job = media.getJobs().find((candidate) => candidate.id === id);
-      if (job?.status !== "ready" && job?.status !== "failed") return;
-      stop();
-      resolve(job);
-    };
-    const unsubscribe = media.subscribe(check);
-    signal.addEventListener("abort", abort, { once: true });
-    check();
-  });
 }
 
 function formatSize(bytes: number): string {

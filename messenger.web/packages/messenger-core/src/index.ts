@@ -10,7 +10,11 @@ export {
   mediaPreviewLabel,
   extractPlainText,
   extractBlocks,
+  hasPendingMediaBlocks,
+  toWireBlocks,
   type ContentBlock,
+  type LocalMediaMeta,
+  type MediaContentBlock,
   type MediaPresentation,
 } from "./content/blocks.js";
 export {
@@ -33,6 +37,16 @@ export { pinMessage, type PinMessageInput } from "./commands/pinMessage.js";
 export { markConversationRead } from "./commands/readCursor.js";
 export { conversationKey } from "./storage/keys.js";
 export { upsertDraft, clearDraft, saveDraftUpload } from "./commands/drafts.js";
+export {
+  MAX_PERSISTED_MEDIA_BYTES,
+  savePendingMediaUpload,
+  getPendingMediaBlob,
+  resolvePendingMediaUpload,
+  failPendingMediaUpload,
+  retryMessageMediaUploads,
+  resumePendingMediaUploads,
+} from "./commands/mediaUploads.js";
+
 export {
   saveVoiceRecording,
   queueUploadedVoiceMessage,
@@ -63,6 +77,7 @@ export {
   getInlineMediaPresentation,
   MediaUploadManager,
   type MediaUploadJob,
+  type ReadyMediaAsset,
 } from "./media/MediaUploadManager.js";
 export { createAudioRecorder } from "./media/capture/audioRecorder.js";
 export type {

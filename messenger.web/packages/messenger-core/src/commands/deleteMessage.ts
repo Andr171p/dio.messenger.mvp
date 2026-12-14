@@ -1,3 +1,5 @@
+import { readMessageBlocks } from "../content/blocks.js";
+import type { MediaUploadManager } from "../media/MediaUploadManager.js";
 import type { AccountKey } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
 
@@ -6,6 +8,8 @@ export interface DeleteMessageInput {
   localId: string;
   /** Current user — only own messages may be deleted client-side */
   authorId: string;
+  /** Optional upload manager to abort any active background uploads for an unsent message */
+  media?: Pick<MediaUploadManager, "cancel">;
 }
 
 export async function deleteMessage(
@@ -20,8 +24,42 @@ export async function deleteMessage(
   if (row.authorId !== input.authorId) {
     throw new Error("Cannot delete another user's message");
   }
+
   if (!row.serverId) {
-    throw new Error("Message not acknowledged yet");
+    const uploadIds = readMessageBlocks(row).flatMap((block) =>
+      block.type === "media" && block.localUploadId ? [block.localUploadId] : [],
+    );
+    await db.transaction(
+      "rw",
+      [db.messages, db.outbox, db.mediaUploads, db.voiceUploads],
+      async () => {
+        await db.messages.delete(input.localId);
+        const outboxItems = await db.outbox
+          .where("accountKey")
+          .equals(accountKey)
+          .filter(
+            (item) =>
+              item.command.type === "message.send" &&
+              item.command.payload.clientMessageId === row.clientMessageId,
+          )
+          .toArray();
+        for (const item of outboxItems) {
+          await db.outbox.delete(item.id);
+        }
+        await db.mediaUploads
+          .where("[accountKey+clientMessageId]")
+          .equals([accountKey, row.clientMessageId])
+          .delete();
+        for (const uploadId of uploadIds) {
+          await db.mediaUploads.delete(uploadId);
+        }
+        await db.voiceUploads.delete(row.clientMessageId);
+      },
+    );
+    for (const uploadId of uploadIds) {
+      input.media?.cancel(uploadId);
+    }
+    return;
   }
 
   const messageId = row.serverId;

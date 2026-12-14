@@ -6,7 +6,9 @@ import type {
 } from "../models/types.js";
 import {
   blocksToPlainPreview,
+  hasPendingMediaBlocks,
   parseComposerContent,
+  toWireBlocks,
   type ContentBlock,
 } from "../content/blocks.js";
 import type { MessengerDatabase } from "../storage/database.js";
@@ -56,6 +58,8 @@ export async function sendMessage(
     replyToServerId = parent?.serverId;
   }
 
+  const waitingForUploads = hasPendingMediaBlocks(blocks);
+
   const message: LocalMessage = {
     accountKey,
     localId: clientMessageId,
@@ -66,7 +70,7 @@ export async function sendMessage(
     contentBlocks: JSON.stringify(blocks),
     createdAt: now,
     revision: 1,
-    sendStatus: "queued",
+    sendStatus: waitingForUploads ? "uploading" : "queued",
     deliveryStatus: "sent",
     isOutgoing: true,
     authorId: input.authorId,
@@ -85,7 +89,7 @@ export async function sendMessage(
     threadId: input.threadId,
     clientMessageId,
     content: input.content,
-    blocksJson: JSON.stringify(blocks),
+    blocksJson: JSON.stringify(waitingForUploads ? blocks : toWireBlocks(blocks)),
     ...(replyToServerId ? { replyToId: replyToServerId } : {}),
     ...(replyToLocalId ? { replyToLocalId } : {}),
     ...(input.mentions ? { mentions: input.mentions } : {}),

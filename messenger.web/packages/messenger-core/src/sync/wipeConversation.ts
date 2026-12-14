@@ -19,6 +19,7 @@ export async function wipeConversation(
       db.outbox,
       db.syncCursors,
       db.voiceUploads,
+      db.mediaUploads,
       db.polls,
     ],
     async () => {
@@ -33,6 +34,12 @@ export async function wipeConversation(
         .delete();
 
       await db.voiceUploads
+        .where("accountKey")
+        .equals(accountKey)
+        .and((upload) => upload.conversationId === conversationId)
+        .delete();
+
+      await db.mediaUploads
         .where("accountKey")
         .equals(accountKey)
         .and((upload) => upload.conversationId === conversationId)

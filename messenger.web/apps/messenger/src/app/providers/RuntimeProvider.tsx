@@ -8,6 +8,9 @@ import {
   removeVoiceRecording,
   queueUploadedVoiceMessage,
   resumePendingVoiceUploads,
+  resolvePendingMediaUpload,
+  failPendingMediaUpload,
+  resumePendingMediaUploads,
   closeMessengerDatabase,
   type MessengerDatabase,
   type SyncEngine,
@@ -175,6 +178,15 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       http,
       async (job) => {
         if (!job.assetId) return;
+        if (job.clientMessageId) {
+          const readyToFlush = await resolvePendingMediaUpload(db, accountKey, {
+            localUploadId: job.id,
+            assetId: job.assetId,
+            clientMessageId: job.clientMessageId,
+          });
+          if (readyToFlush) sync.requestFlush();
+          return;
+        }
         if (job.sendAsMessage && job.voiceUploadId) {
           await queueUploadedVoiceMessage(
             db,
@@ -200,14 +212,24 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         }
       },
       lifetime.signal,
+      async (job) => {
+        if (!job.clientMessageId) return;
+        await failPendingMediaUpload(db, accountKey, {
+          localUploadId: job.id,
+          clientMessageId: job.clientMessageId,
+          error: job.error ?? "Не удалось загрузить файл",
+          retryable: !!job.retryable,
+        });
+      },
     );
 
     setRuntime({ db, sync, http, desk, media, accountKey });
 
-    const resumeVoice = () => {
+    const resumeUploads = () => {
+      void resumePendingMediaUploads(db, accountKey, media).catch(() => undefined);
       void resumePendingVoiceUploads(db, accountKey, media).catch(() => undefined);
     };
-    resumeVoice();
+    resumeUploads();
 
     const unsub = sync.subscribe(setSyncStatus);
     const reconcile = () => {
@@ -221,7 +243,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       if (sync.getStatus().runtime === "error") reconcile();
     }, 15000);
     window.addEventListener("online", reconcile);
-    window.addEventListener("online", resumeVoice);
+    window.addEventListener("online", resumeUploads);
     window.addEventListener("offline", sync.pauseSending);
     window.addEventListener("focus", reconcile);
     window.addEventListener("pageshow", reconcile);
@@ -239,7 +261,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       unsub();
       lifetime.abort();
       window.removeEventListener("online", reconcile);
-      window.removeEventListener("online", resumeVoice);
+      window.removeEventListener("online", resumeUploads);
       window.removeEventListener("offline", sync.pauseSending);
       window.removeEventListener("focus", reconcile);
       window.removeEventListener("pageshow", reconcile);

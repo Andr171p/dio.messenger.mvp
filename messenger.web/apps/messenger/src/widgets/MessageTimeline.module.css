@@ -554,3 +554,117 @@
   margin: 4px 0 0;
   font-size: 12px;
 }
+
+.uploadSizeBadge {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(20 28 40 / 74%);
+  backdrop-filter: blur(4px);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uploadSpinnerButton {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: rgb(20 28 40 / 74%);
+  backdrop-filter: blur(4px);
+  color: #fff;
+  cursor: pointer;
+}
+
+.uploadSpinnerButton:hover {
+  background: rgb(20 28 40 / 88%);
+}
+
+.uploadProgressSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: mediaUploadSpin 1.4s linear infinite;
+}
+
+.uploadProgressArc {
+  transition: stroke-dashoffset 180ms ease-out;
+}
+
+.uploadFailedOverlay {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgb(20 28 40 / 84%);
+  backdrop-filter: blur(4px);
+  color: #fff;
+}
+
+.uploadFailedAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.uploadFailedAction:hover {
+  background: rgb(255 255 255 / 26%);
+}
+
+.fileUploadCard {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--dio-space-2);
+  font-size: 13px;
+  color: var(--dio-text-secondary);
+}
+
+.fileBadgeUpload {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: var(--dio-conversation-selected);
+  color: var(--dio-text);
+  cursor: pointer;
+}
+
+@keyframes mediaUploadSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}

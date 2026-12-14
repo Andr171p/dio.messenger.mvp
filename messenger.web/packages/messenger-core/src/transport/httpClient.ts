@@ -45,11 +45,13 @@ export class HttpClient {
     {
       timeoutMs,
       responseType,
+      onUploadProgress,
       ...init
     }: RequestInit & {
       json?: unknown;
       timeoutMs?: number;
       responseType?: "blob";
+      onUploadProgress?: (loaded: number, total: number) => void;
     } = {},
   ): Promise<T> {
     const headers = new Headers(init.headers);
@@ -74,6 +76,54 @@ export class HttpClient {
       (value): value is AbortSignal => !!value,
     );
     const timeout = timeoutMs ?? this.options.timeoutMs;
+
+    if (
+      onUploadProgress &&
+      typeof XMLHttpRequest !== "undefined" &&
+      body instanceof Blob
+    ) {
+      const combinedSignal = AbortSignal.any(
+        timeout ? [...signals, AbortSignal.timeout(timeout)] : signals,
+      );
+      const blobBody = body;
+      const attemptXhr = () =>
+        xhrRequest(`${this.options.baseUrl}${path}`, {
+          method: init.method ?? "PUT",
+          headers,
+          body: blobBody,
+          signal: combinedSignal,
+          onUploadProgress,
+        });
+      let xhrResult = await attemptXhr();
+      if (xhrResult.status === 401 && this.options.refreshAccessToken) {
+        for (const signal of signals) signal.throwIfAborted();
+        const renewed = await this.options.refreshAccessToken(token);
+        if (renewed) {
+          headers.set("Authorization", `Bearer ${renewed}`);
+          xhrResult = await attemptXhr();
+        }
+      }
+      if (xhrResult.status === 401) {
+        this.options.onUnauthorized?.();
+        for (const handler of this.unauthorizedHandlers) handler();
+        throw new HttpError(401, "Unauthorized");
+      }
+      if (xhrResult.status < 200 || xhrResult.status >= 300) {
+        let detail: unknown = xhrResult.responseText;
+        try {
+          if (xhrResult.responseText && xhrResult.contentType?.includes("json")) {
+            detail = JSON.parse(xhrResult.responseText);
+          }
+        } catch {
+          // Preserve raw text.
+        }
+        throw new HttpError(xhrResult.status, xhrResult.statusText, detail);
+      }
+      if (xhrResult.status === 204 || !xhrResult.responseText) {
+        return undefined as T;
+      }
+      return JSON.parse(xhrResult.responseText) as T;
+    }
     const fetchAttempt = () =>
       fetch(`${this.options.baseUrl}${path}`, {
         ...init,
@@ -138,4 +188,67 @@ export class HttpClient {
   put<T>(path: string, json?: unknown): Promise<T> {
     return this.request<T>(path, { method: "PUT", json });
   }
+}
+
+export function xhrRequest(
+  url: string,
+  options: {
+    method: string;
+    headers?: HeadersInit;
+    body: Blob;
+    signal?: AbortSignal;
+    onUploadProgress?: (loaded: number, total: number) => void;
+  },
+): Promise<{
+  status: number;
+  statusText: string;
+  responseText: string;
+  contentType: string | null;
+}> {
+  return new Promise((resolve, reject) => {
+    options.signal?.throwIfAborted();
+    const xhr = new XMLHttpRequest();
+    xhr.open(options.method, url, true);
+    if (options.headers) {
+      const headers = new Headers(options.headers);
+      headers.forEach((value, key) => {
+        xhr.setRequestHeader(key, value);
+      });
+    }
+    if (options.onUploadProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          options.onUploadProgress?.(event.loaded, event.total);
+        }
+      };
+    }
+    const onAbort = () => {
+      xhr.abort();
+      reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const cleanup = () => options.signal?.removeEventListener("abort", onAbort);
+    xhr.onload = () => {
+      cleanup();
+      resolve({
+        status: xhr.status,
+        statusText: xhr.statusText,
+        responseText: xhr.responseText,
+        contentType: xhr.getResponseHeader("Content-Type"),
+      });
+    };
+    xhr.onerror = () => {
+      cleanup();
+      reject(new TypeError("Network request failed"));
+    };
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(new DOMException("Timeout", "TimeoutError"));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(options.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    xhr.send(options.body);
+  });
 }

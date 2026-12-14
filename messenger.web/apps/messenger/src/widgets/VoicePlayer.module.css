@@ -8,6 +8,7 @@
 }
 
 .playButton {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -19,6 +20,21 @@
   color: var(--dio-waveform-progress);
   background: var(--dio-accent-muted);
   flex: none;
+}
+
+.progressRing {
+  position: absolute;
+  inset: -1px;
+  width: 34px;
+  height: 34px;
+  pointer-events: none;
+  animation: voiceSpin 1.4s linear infinite;
+}
+
+@keyframes voiceSpin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .playButton:disabled {

@@ -1,12 +1,14 @@
 import { useProfiles } from "../features/conversation/profiles.js";
 import {
+  deleteMessage,
+  retryMessageMediaUploads,
   toggleReaction,
   type ContentBlock,
   type LocalMessage,
 } from "@dio/messenger-core";
 import { Badge, Icon } from "@dio/messenger-ui";
 import { useEffect, useRef, useState } from "react";
-import type { useRuntime } from "../app/providers/RuntimeProvider.js";
+import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { useUiStore } from "../stores/uiStore.js";
 import { MessageMedia } from "./MessageMedia.js";
 import { firstLink, maskSpoilers, MessageFormatting } from "./MessageFormatting.js";
@@ -39,6 +41,50 @@ export function MessageBubble(props: {
   sync: ReturnType<typeof useRuntime>["sync"];
 }) {
   const { message, status, blocks, grouped } = props;
+  const { media } = useRuntime();
+  const hasVisualMedia = blocks.some(
+    (b) =>
+      b.type === "media" &&
+      b.presentation !== "file" &&
+      b.presentation !== "voice" &&
+      (b.presentation === "image" ||
+        b.presentation === "video" ||
+        /^(image|video)\//.test(b.localMeta?.contentType ?? "")),
+  );
+  const hasPendingUpload = blocks.some(
+    (b) => b.type === "media" && (!b.assetId || !!b.localUploadId),
+  );
+  const suppressFooterBadge =
+    (hasVisualMedia &&
+      (message.sendStatus === "uploading" ||
+        message.sendStatus === "queued" ||
+        message.sendStatus === "sending")) ||
+    (hasPendingUpload && message.sendStatus === "failed");
+  const footerStatus = suppressFooterBadge ? "" : status;
+  const handleCancelUpload =
+    message.isOutgoing && !message.serverId && props.db && props.accountKey && props.userId
+      ? () => {
+          void deleteMessage(props.db!, props.accountKey!, {
+            conversationId: props.conversationId,
+            localId: message.localId,
+            authorId: props.userId!,
+            media: media ?? undefined,
+          });
+        }
+      : undefined;
+  const handleRetryUpload =
+    message.isOutgoing && !message.serverId && props.db && props.accountKey && media
+      ? () => {
+          void retryMessageMediaUploads(
+            props.db!,
+            props.accountKey!,
+            media,
+            message.localId,
+          ).then((state) => {
+            if (state === "flush") props.sync?.requestFlush();
+          });
+        }
+      : undefined;
   const mentionedUsers = useProfiles(message.mentions ?? []);
   function resolveMention(handle: string) {
     const candidates = [...mentionedUsers.values()].filter(
@@ -96,6 +142,12 @@ export function MessageBubble(props: {
           className={read ? styles.checksRead : styles.checks}
         />
       </button>
+    ) : message.isOutgoing &&
+      message.sendStatus !== "sent" &&
+      message.sendStatus !== "failed" ? (
+      <span className={styles.receipt} aria-label="Отправляется" title="Отправляется">
+        <Icon name="clock" context="status" className={styles.checks} />
+      </span>
     ) : null;
   const attachments = resources.length ? (
     <div className={styles.ticketStack} role="group" aria-label="Прикреплённые заявки">
@@ -230,6 +282,10 @@ export function MessageBubble(props: {
               <MessageBody
                 blocks={blocks}
                 mention={resolveMention}
+                messageFailed={message.sendStatus === "failed"}
+                messageError={message.sendError}
+                onCancelUpload={handleCancelUpload}
+                onRetryUpload={handleRetryUpload}
                 onPreview={(assetId, media) =>
                   props.onPreview({
                     ...media,
@@ -249,7 +305,9 @@ export function MessageBubble(props: {
           <p className={styles.text}>Сообщение удалено</p>
         )}
         <div className={styles.footer}>
-          {status ? <Badge tone="neutral">{message.sendError ?? status}</Badge> : null}
+          {footerStatus ? (
+            <Badge tone="neutral">{message.sendError ?? footerStatus}</Badge>
+          ) : null}
           {message.reactions
             ? Object.entries(message.reactions).map(([emoji, users]) => (
                 <button
@@ -292,10 +350,18 @@ export function MessageBubble(props: {
 function MessageBody({
   blocks,
   mention,
+  messageFailed,
+  messageError,
+  onCancelUpload,
+  onRetryUpload,
   onPreview,
 }: {
   blocks: ContentBlock[];
   mention: (handle: string) => (() => void) | undefined;
+  messageFailed?: boolean;
+  messageError?: string;
+  onCancelUpload?: () => void;
+  onRetryUpload?: () => void;
   onPreview: (
     assetId: string,
     media: Pick<MediaSelection, "filename" | "contentType">,
@@ -339,9 +405,15 @@ function MessageBody({
         if (block.type === "media") {
           return (
             <MessageMedia
-              key={`m-${block.assetId}`}
+              key={`m-${block.localUploadId ?? block.assetId ?? index}`}
               assetId={block.assetId}
               presentation={block.presentation}
+              localUploadId={block.localUploadId}
+              localMeta={block.localMeta}
+              messageFailed={messageFailed}
+              messageError={messageError}
+              onCancelUpload={onCancelUpload}
+              onRetryUpload={onRetryUpload}
               onPreview={(media) => onPreview(block.assetId, media)}
             />
           );

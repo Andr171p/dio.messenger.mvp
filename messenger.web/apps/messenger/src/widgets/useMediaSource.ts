@@ -16,11 +16,15 @@ export function useMediaSource(
   assetId: string,
   mode: "visual" | "all" | "metadata" = "metadata",
 ) {
-  const { http } = useRuntime();
+  const { http, media } = useRuntime();
+  const localPreview = assetId ? media?.getPreviewUrl(assetId) : undefined;
+  const readyAsset = assetId ? media?.getReadyAsset(assetId) : undefined;
   const metadata = useQuery({
     queryKey: ["media-metadata", assetId],
-    enabled: !!http,
+    enabled: !!http && !!assetId,
     staleTime: 30_000,
+    placeholderData: () =>
+      readyAsset as components["schemas"]["MediaAssetDTO"] | undefined,
     refetchInterval: (query) => {
       const status = query.state.data?.status;
       return status === "uploaded" || status === "scanning" ? 3_000 : false;
@@ -36,7 +40,8 @@ export function useMediaSource(
     (mode === "visual" && (image || contentType?.startsWith("video/")));
   const access = useQuery({
     queryKey: ["media-access", assetId],
-    enabled: !!http && !!loadSource && asset?.status === "ready",
+    enabled:
+      !!http && !!assetId && !localPreview && !!loadSource && asset?.status === "ready",
     staleTime: (query) => {
       const expiration = query.state.data?.expiresAt;
       return expiration
@@ -53,7 +58,12 @@ export function useMediaSource(
   const url = signed && URL.canParse(signed) ? new URL(signed) : null;
   const proxy = !!url && requiresMediaProxy(url);
   const [binary, setBinary] = useState<{ assetId: string; source?: string }>();
-  const shouldRead = !!http && proxy && (mode === "all" || (mode === "visual" && !!image));
+  const shouldRead =
+    !!http &&
+    !!assetId &&
+    !localPreview &&
+    proxy &&
+    (mode === "all" || (mode === "visual" && !!image));
   useEffect(() => {
     if (!http || !shouldRead) return;
     const controller = new AbortController();
@@ -80,7 +90,8 @@ export function useMediaSource(
   const resolved = binary?.assetId === assetId ? binary : undefined;
   return {
     metadata,
-    source: proxy ? resolved?.source : url?.href,
-    sourceError: access.isError || (proxy && !!resolved && !resolved.source),
+    source: localPreview ?? (proxy ? resolved?.source : url?.href),
+    sourceError:
+      !localPreview && (access.isError || (proxy && !!resolved && !resolved.source)),
   };
 }
