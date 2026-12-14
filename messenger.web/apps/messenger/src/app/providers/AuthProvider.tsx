@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { beforeLogout } from "../../features/notifications/browser.js";
 import { getRuntimeConfig } from "../runtimeConfig.js";
 
 interface AuthContextValue {
@@ -67,6 +68,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    const account = adapter.getSession()?.accountKey;
+    if (account)
+      await beforeLogout(getRuntimeConfig().messengerApi, account).catch(
+        () => undefined,
+      );
     await adapter.logout();
   }, [adapter]);
 

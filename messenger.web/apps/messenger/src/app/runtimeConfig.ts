@@ -58,13 +58,21 @@ export async function loadRuntimeConfig(): Promise<void> {
   } catch {
     const cached = localStorage.getItem(cacheKey);
     if (!cached) throw new Error("Configuration unavailable");
-    config = parseConfig(JSON.parse(cached));
+    // Earlier builds persisted the normalized same-origin root as an empty string.
+    const stored = JSON.parse(cached);
+    for (const key of ["messengerApi", "deskApi", "deskWeb", "telemetry"]) {
+      if (stored?.[key] === "") stored[key] = "/";
+    }
+    config = parseConfig(stored);
     return;
   }
   if (!response.ok) throw new Error("Configuration unavailable");
   config = parseConfig(await response.json());
   try {
-    localStorage.setItem(cacheKey, JSON.stringify(config));
+    localStorage.setItem(
+      cacheKey,
+      JSON.stringify(config, (_key, value) => (value === "" ? "/" : value)),
+    );
   } catch {
     // The current session can run even if the browser disallows persistence.
   }

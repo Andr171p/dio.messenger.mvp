@@ -36,6 +36,7 @@ router = APIRouter(prefix="/v1/conversations", tags=["conversations"])
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Создать групповую беседу")
 async def create_group_conversation(
     dto: CreateGroupConversationDTO,
+    outbox_store: OutboxDep,
     auth: CurrentUser,
     conversation_repository: ConversationRepositoryDep,
     membership_repository: MembershipRepositoryDep,
@@ -44,6 +45,7 @@ async def create_group_conversation(
 ) -> ConversationDTO:
     return await commands.create_group_conversation(
         dto,
+        outbox_store=outbox_store,
         actor=auth,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,

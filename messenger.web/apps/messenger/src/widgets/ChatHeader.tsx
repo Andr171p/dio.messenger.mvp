@@ -18,6 +18,11 @@ import { wipeConversation } from "@dio/messenger-core";
 import { ManageGroupDialog } from "./ManageGroupDialog.js";
 import { ChatMemberPicker } from "./ChatMemberPicker.js";
 import { ChatSharedContent } from "./ChatSharedContent.js";
+import {
+  base,
+  savePreferences,
+  type Preferences,
+} from "../features/notifications/browser.js";
 import { ChatDialog } from "./ChatDialog.js";
 import { useGroupTopics } from "./GroupTopics.js";
 import { ProfileDialog } from "./ProfileDialog.js";
@@ -53,7 +58,26 @@ export function ChatHeader() {
   const [removing, setRemoving] = useState(false);
   const muteKey = accountKey + ":" + conversationId;
   const muted = useUiStore((s) => s.mutedChats[muteKey]);
-  const toggleMute = useUiStore((s) => s.toggleChatMute);
+  const [savingMute, setSavingMute] = useState(false);
+  async function toggleMute() {
+    if (!http || !conversationId || savingMute) return;
+    setSavingMute(true);
+    setMemberError("");
+    try {
+      const existing = await http.get<Preferences>(base + "/preferences");
+      await savePreferences(http, {
+        conversations: {
+          ...existing.conversations,
+          [conversationId]: muted ? "all" : "muted",
+        },
+      });
+      useUiStore.getState().toggleChatMute(muteKey);
+    } catch {
+      setMemberError("Не удалось изменить настройки уведомлений.");
+    } finally {
+      setSavingMute(false);
+    }
+  }
   const refreshMembers = () => {
     void queries.invalidateQueries({
       queryKey: ["conversation-members", accountKey, conversationId],
@@ -312,7 +336,8 @@ export function ChatHeader() {
                 <button
                   type="button"
                   aria-pressed={!!muted}
-                  onClick={() => toggleMute(muteKey)}
+                  disabled={savingMute}
+                  onClick={() => void toggleMute()}
                 >
                   <Icon name={muted ? "bell-slash" : "bell"} size={24} />
                   Звук

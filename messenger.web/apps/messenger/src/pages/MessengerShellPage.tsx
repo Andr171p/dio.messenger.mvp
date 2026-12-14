@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useNotifications } from "../features/notifications/useNotifications.js";
 import { MessengerLayout } from "../app/layouts/MessengerLayout.js";
 import { MessageComposer } from "../features/composer/MessageComposer.js";
 import { useUiStore } from "../stores/uiStore.js";
@@ -44,6 +45,7 @@ export function MessengerShellPage() {
   const contextOpen = useUiStore((s) => s.contextDrawerOpen);
   const mobilePane = useUiStore((s) => s.mobilePane);
   const searchOpen = useUiStore((s) => s.searchPanelOpen);
+  useNotifications(chat && mobilePane === "chat" ? selected : null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

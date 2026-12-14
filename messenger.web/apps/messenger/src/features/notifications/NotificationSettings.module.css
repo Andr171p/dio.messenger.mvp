@@ -1,0 +1,46 @@
+.device,
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dio-space-3);
+}
+.device {
+  padding: var(--dio-space-3);
+  border-radius: var(--dio-radius-md);
+  background: var(--dio-field);
+}
+.device p,
+.form small {
+  margin: 0;
+  color: var(--dio-text-secondary);
+  line-height: 1.45;
+}
+.form label,
+.times {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dio-space-2);
+}
+.form input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--dio-action);
+}
+.form select,
+.form input[type="time"] {
+  color: inherit;
+  background: var(--dio-field);
+  border: 1px solid var(--dio-border);
+  border-radius: var(--dio-radius-sm);
+  padding: 6px;
+  max-width: 60%;
+}
+.times input[type="time"] {
+  max-width: none;
+  min-width: 0;
+}
+.form {
+  font-size: 14px;
+}
