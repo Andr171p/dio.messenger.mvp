@@ -1355,6 +1355,34 @@ test("из участника группы открывается профиль
   await page.route("**/conversations/direct", (route) =>
     route.fulfill({ json: { id: resourceId, type: "direct", peerId: sourceId } }),
   );
+  // После создания директ-чат появляется в манифесте и каталоге сервера,
+  // иначе synchronize() сотрёт его из локальной базы как удалённый на сервере.
+  await page.route("**/v1/sync/manifest", (route) =>
+    route.fulfill({
+      json: {
+        conversations: [
+          { conversationId: chatId, lastEventSeq: 81 },
+          { conversationId: otherChatId, lastEventSeq: 0 },
+          { conversationId: resourceId, lastEventSeq: 0 },
+        ],
+      },
+    }),
+  );
+  await page.route("**/v1/conversations", (route) =>
+    route.fulfill({
+      json: [
+        chat,
+        {
+          id: otherChatId,
+          type: "GROUP",
+          title: "Вторая группа",
+          lastEventSeq: 0,
+          hasExternalMembers: true,
+        },
+        { id: resourceId, type: "direct", peerId: sourceId },
+      ],
+    }),
+  );
   await page.goto("/");
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
   await page.getByRole("button", { name: /Информация о беседе/ }).click();
