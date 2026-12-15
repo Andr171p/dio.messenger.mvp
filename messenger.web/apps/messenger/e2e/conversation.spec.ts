@@ -1352,18 +1352,22 @@ test("из участника группы открывается профиль
       json: { id: sourceId, username: "anna", full_name: "Анна Смирнова" },
     }),
   );
-  await page.route("**/conversations/direct", (route) =>
-    route.fulfill({ json: { id: resourceId, type: "direct", peerId: sourceId } }),
-  );
-  // После создания директ-чат появляется в манифесте и каталоге сервера,
-  // иначе synchronize() сотрёт его из локальной базы как удалённый на сервере.
+  // После POST /conversations/direct сервер начинает отдавать директ-чат в
+  // манифесте и каталоге, иначе synchronize() сотрёт его из локальной базы.
+  let directCreated = false;
+  await page.route("**/conversations/direct", (route) => {
+    directCreated = true;
+    return route.fulfill({ json: { id: resourceId, type: "direct", peerId: sourceId } });
+  });
   await page.route("**/v1/sync/manifest", (route) =>
     route.fulfill({
       json: {
         conversations: [
           { conversationId: chatId, lastEventSeq: 81 },
           { conversationId: otherChatId, lastEventSeq: 0 },
-          { conversationId: resourceId, lastEventSeq: 0 },
+          ...(directCreated
+            ? [{ conversationId: resourceId, lastEventSeq: 0 }]
+            : []),
         ],
       },
     }),
@@ -1379,7 +1383,9 @@ test("из участника группы открывается профиль
           lastEventSeq: 0,
           hasExternalMembers: true,
         },
-        { id: resourceId, type: "direct", peerId: sourceId },
+        ...(directCreated
+          ? [{ id: resourceId, type: "direct", peerId: sourceId }]
+          : []),
       ],
     }),
   );
@@ -1395,7 +1401,7 @@ test("из участника группы открывается профиль
   await profile.getByRole("button", { name: "Написать сообщение" }).click();
   await expect(page.getByRole("heading", { name: "Анна Смирнова" })).toBeVisible();
   await expect(
-    page.locator("li button").filter({ hasText: "Анна Смирнова" }),
+    page.locator('li button[aria-current="true"]').filter({ hasText: "Анна Смирнова" }),
   ).toBeVisible();
 });
 
