@@ -253,7 +253,7 @@ test("отправляет выделенный фрагмент как мета
       request.method() === "POST" &&
       new URL(request.url()).pathname.endsWith("/messages"),
   );
-  await page.getByRole("button", { name: "Отправить" }).click();
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({
     replyToId: sourceId,
     quoteText: "доступ к VPN",
@@ -326,7 +326,7 @@ test("мгновенно закрывает диалог вложений и з�
     buffer: Buffer.from("test fixture"),
   });
   const dialog = page.getByRole("dialog", { name: "Отправить вложения" });
-  await dialog.getByRole("button", { name: "Отправить" }).click();
+  await dialog.getByRole("button", { name: "Отправить", exact: true }).click();
   // Диалог закрывается сразу, а сообщение со спиннером отмены уже видно в ленте.
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText("vpn.txt", { exact: true })).toBeVisible();
@@ -413,7 +413,7 @@ test("просматривает фото и переносит черновик
     (request) =>
       request.method() === "POST" && request.url().endsWith(`/${chatId}/messages`),
   );
-  await dialog.getByRole("button", { name: "Отправить" }).click();
+  await dialog.getByRole("button", { name: "Отправить", exact: true }).click();
   expect((await sent).postDataJSON().blocks).toEqual([
     { type: "text", text: "Логотип для документации" },
     { type: "media", assetId, presentation: "file" },
@@ -556,7 +556,7 @@ test("отзывает доступ перед отправкой очереди
   await context.setOffline(true);
   const text = "Черновик отозванной беседы";
   await page.getByRole("textbox", { name: "Текст сообщения" }).fill(text);
-  await page.getByRole("button", { name: "Отправить" }).click();
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
   await expect(page.getByText("В очереди", { exact: true })).toBeVisible();
   allowed = false;
   await context.setOffline(false);
@@ -599,7 +599,7 @@ test.describe("установленная PWA", () => {
     await context.setOffline(true);
     const text = "Сообщение из офлайна";
     await page.getByRole("textbox", { name: "Текст сообщения" }).fill(text);
-    await page.getByRole("button", { name: "Отправить" }).click();
+    await page.getByRole("button", { name: "Отправить", exact: true }).click();
     await expect(page.getByText("В очереди", { exact: true })).toBeVisible();
     await page.goto("/?offline-reopen");
     await page.getByRole("button", { name: /Дежурная смена/ }).click();
@@ -1127,7 +1127,7 @@ test("оставляет фокус в редакторе после отпра�
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
   const editor = page.getByRole("textbox", { name: "Текст сообщения" });
   await editor.fill("Первое сообщение");
-  await page.getByRole("button", { name: "Отправить" }).click();
+  await page.getByRole("button", { name: "Отправить", exact: true }).click();
   await expect(editor).toHaveValue("");
   await expect(editor).toBeFocused();
   await page.keyboard.type("Второе");
