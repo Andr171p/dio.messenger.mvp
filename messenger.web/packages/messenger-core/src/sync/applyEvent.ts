@@ -17,8 +17,11 @@ export async function applyEvent(
     db.conversations,
     db.polls,
     async () => {
-      if (requireConversation && !(await db.conversations.get(event.conversationId)))
-        return;
+      if (requireConversation) {
+        const conversation = await db.conversations.get(event.conversationId);
+        if (!conversation || event.eventSeq < (conversation.historyFromSeq ?? 1))
+          return;
+      }
       const cursor = await db.syncCursors.get([accountKey, event.conversationId]);
       const last = cursor?.eventSeq ?? 0;
 

@@ -13,6 +13,7 @@ from src.application.auth import Auth, AuthUser
 from src.application.auth.exceptions import PermissionDeniedError
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.itsm.constants import (
     DEFAULT_SUGGESTED_TICKET_TYPE,
     DIODESK_PROVIDER,
@@ -80,6 +81,7 @@ async def create_context_link(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     if membership.role is MemberRole.GUEST:
         raise PermissionDeniedError("Guests cannot manage context links.")
@@ -238,6 +240,7 @@ async def create_ticket_from_chat(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     if membership.role is MemberRole.GUEST:
         raise PermissionDeniedError("Guests cannot create tickets from chat.")
@@ -245,6 +248,9 @@ async def create_ticket_from_chat(
     existing_link = await context_link_repository.get_by_conversation(conversation_id)
     if existing_link is not None:
         raise ContextLinkConflictError("Conversation already linked to a resource.")
+
+    if dto.post_resource_message:
+        await ensure_can_send(conversation, membership_repository)
 
     ticket_id, number, _status, title = await ticket_creator.create_ticket(
         title=dto.title.strip(),
@@ -267,6 +273,7 @@ async def create_ticket_from_chat(
 
     message_id: UUID | None = None
     if dto.post_resource_message:
+        await ensure_can_send(conversation, membership_repository, restore_with=outbox_store)
         client_message_id = dto.client_request_id or uuid4()
         seq = await conversation_repository.allocate_event_seq(conversation.id)
         content: dict[str, Any] = {

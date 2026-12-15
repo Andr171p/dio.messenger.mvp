@@ -47,7 +47,17 @@ export function MessengerShellPage() {
   const mobilePane = useUiStore((s) => s.mobilePane);
   const searchOpen = useUiStore((s) => s.searchPanelOpen);
   const activeConversation = chat && mobilePane === "chat" ? selected : null;
+  const blocked = Boolean(
+    chat?.id === selected && (chat.blockedByMe || chat.blockedByPeer),
+  );
   useNotifications(activeConversation);
+
+  useEffect(() => {
+    if (!blocked) return;
+    const ui = useUiStore.getState();
+    ui.setReplyTarget(null);
+    ui.setEditingMessageId(null);
+  }, [blocked]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -97,7 +107,13 @@ export function MessengerShellPage() {
             <GuestConversationNotice />
             <PinBar />
             <MessageTimeline key={thread ?? "main"} />
-            <MessageComposer />
+            {blocked ? (
+              <div className={styles.unavailable} role="status">
+                Отправка сообщений в этот чат недоступна
+              </div>
+            ) : (
+              <MessageComposer />
+            )}
           </div>
         }
         context={<ContextResourcePanel />}

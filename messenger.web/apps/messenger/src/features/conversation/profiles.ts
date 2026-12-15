@@ -98,6 +98,9 @@ export interface ChatDto {
   avatarUrl?: string;
   peerId?: string;
   hasExternalMembers?: boolean;
+  historyFromSeq?: number;
+  blockedByMe?: boolean;
+  blockedByPeer?: boolean;
 }
 
 export async function openChat(
@@ -122,6 +125,9 @@ export async function openChat(
       avatarUrl: chat.avatarUrl ?? peer?.avatarUrl ?? undefined,
       isGuest: !!chat.hasExternalMembers,
       hasExternalMembers: chat.hasExternalMembers,
+      historyFromSeq: existing ? existing.historyFromSeq : chat.historyFromSeq,
+      blockedByMe: chat.blockedByMe ?? existing?.blockedByMe,
+      blockedByPeer: chat.blockedByPeer ?? existing?.blockedByPeer,
     });
   });
   useUiStore.getState().setSelectedConversation(chat.id);

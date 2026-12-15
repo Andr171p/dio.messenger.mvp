@@ -27,6 +27,8 @@ class ConversationMemberOrm(EntityMixin, Base):
     role: Mapped[str] = mapped_column(String(32))
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_read_message_seq: Mapped[int] = mapped_column(BigInteger, default=0)
     last_delivered_message_seq: Mapped[int] = mapped_column(BigInteger, default=0)
     history_from_seq: Mapped[int] = mapped_column(BigInteger, default=1)

@@ -94,6 +94,18 @@
   background: var(--dio-surface-hover);
 }
 
+.item,
+.compactRail button {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.item[aria-expanded="true"],
+.compactRail button[aria-expanded="true"] {
+  background: var(--dio-accent-muted);
+}
+
 .meta {
   flex: 1;
   min-width: 0;

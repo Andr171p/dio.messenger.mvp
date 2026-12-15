@@ -26,3 +26,12 @@ class MemberRemoved(Event):
     principal_id: UUID
     event_seq: int
     removed_by_id: UUID
+
+
+@dataclass(kw_only=True, frozen=True)
+class ConversationVisibilityChanged(Event):
+    event_type: ClassVar[str] = "conversation.visibility_changed"
+
+    organization_id: UUID
+    conversation_id: UUID
+    principal_id: UUID

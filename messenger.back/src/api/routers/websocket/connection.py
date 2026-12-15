@@ -56,7 +56,11 @@ def _make_room_resolver(*, organization_id: UUID, user_id: UUID):
                 principal_id=user_id,
             )
 
-        if membership is None or membership.organization_id != organization_id:
+        if (
+            membership is None
+            or membership.organization_id != organization_id
+            or membership.hidden_at is not None
+        ):
             raise SubscriptionDeniedError()
 
         return conversation_room(conversation_id)

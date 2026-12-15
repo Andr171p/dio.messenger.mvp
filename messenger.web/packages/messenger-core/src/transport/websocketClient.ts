@@ -256,6 +256,7 @@ export class WebSocketClient {
         }
 
         if (
+          type === "conversation.visibility_changed" ||
           type.startsWith("scheduled_message.") ||
           type === "typing.updated" ||
           type === "recording_audio.updated" ||

@@ -88,6 +88,7 @@ class SqlAlchemyMessageSearchRepository:
         return stmt.where(
             ConversationMemberOrm.principal_id == criteria.principal_id,
             ConversationMemberOrm.organization_id == criteria.organization_id,
+            ConversationMemberOrm.hidden_at.is_(None),
             ConversationMemberOrm.left_at.is_(None),
             ConversationMemberOrm.deleted_at.is_(None),
             MessageOrm.organization_id == criteria.organization_id,

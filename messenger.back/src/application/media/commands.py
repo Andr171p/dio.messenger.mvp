@@ -9,6 +9,7 @@ from ddf.infra.s3 import S3Client
 from src.application.auth import AuthUser
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.media.config import MediaConfig
 from src.application.media.dtos import (
     CreateUploadDTO,
@@ -67,12 +68,13 @@ async def initiate_upload(
         size=dto.size,
         config=settings,
     )
-    await require_active_membership(
+    conversation, _ = await require_active_membership(
         conversation_id=dto.target.conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
     )
+    await ensure_can_send(conversation, membership_repository)
 
     asset_id = uuid4()
     object_id = uuid4()
@@ -129,12 +131,13 @@ async def store_upload_content(
         raise MediaNotFoundError("Media upload not found.")
     if asset.owner_id != actor.user.id or asset.status is not MediaStatus.PENDING:
         raise MediaAccessDeniedError("Upload is not writable.")
-    await require_active_membership(
+    conversation, _ = await require_active_membership(
         conversation_id=asset.conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
     )
+    await ensure_can_send(conversation, membership_repository)
     staging = asset.object_for(MediaObjectRole.STAGING)
     if staging is None:
         raise MediaNotFoundError("Staging object not found.")
@@ -239,13 +242,15 @@ async def require_accessible_object(
         membership_repository=membership_repository,
     )
 
-    if is_guest_membership(membership):
+    if is_guest_membership(membership) or membership.history_from_seq > 1:
         message_seq = await media_repository.get_attached_message_seq(asset_id)
+        if message_seq is None and asset.owner_id != actor.user.id:
+            raise MediaAccessDeniedError("Only the uploader can access unattached media.")
         if not is_media_visible_to_guest(
             message_seq=message_seq,
             history_from_seq=membership.history_from_seq,
         ):
-            raise MediaAccessDeniedError("Media is outside guest history visibility.")
+            raise MediaAccessDeniedError("Media is outside your visible message history.")
 
     media_object = asset.object_for(role) or asset.primary_object()
     if media_object is None:

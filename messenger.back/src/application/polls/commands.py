@@ -9,6 +9,7 @@ from src.application.auth import AuthUser
 from src.application.auth.exceptions import PermissionDeniedError
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.media.repositories import MediaRepository
 from src.application.messaging.commands import _ensure_media_attachable
 from src.application.messaging.repositories import ConversationEventStore, MessageRepository
@@ -88,6 +89,7 @@ async def create_poll_message(  # noqa: C901, PLR0915
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     if is_guest_membership(membership):
         raise PermissionDeniedError("Guests cannot create polls.")
@@ -135,6 +137,8 @@ async def create_poll_message(  # noqa: C901, PLR0915
         client_message_id=command.client_message_id,
     )
     if existing_msg is not None:
+        if existing_msg.created_seq < membership.history_from_seq:
+            raise PollNotFoundError("Poll not found.")
         existing_poll = await poll_repository.get_by_message(existing_msg.id)
         if existing_poll is None:
             raise PollInvalidError("Idempotent client_message_id conflicts with non-poll message.")
@@ -149,6 +153,7 @@ async def create_poll_message(  # noqa: C901, PLR0915
             total_voters=len({voter for _, voter in vote_pairs}),
         )
 
+    await ensure_can_send(conversation, membership_repository, restore_with=outbox_store)
     assets = await _poll_assets(poll.options, actor, conversation, media_repository, policy_repository)
     message_seq = await conversation_repository.allocate_event_seq(conversation.id)
     message = create_message(
@@ -293,7 +298,10 @@ async def get_visible_poll(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=lock,
     )
+    if lock:
+        await ensure_can_send(conversation, membership_repository)
     poll = await poll_repository.read(poll_id, lock=lock)
     if poll is None or poll.conversation_id != conversation_id:
         raise PollNotFoundError("Poll not found.")

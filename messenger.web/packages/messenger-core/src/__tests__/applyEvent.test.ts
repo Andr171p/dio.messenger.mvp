@@ -62,4 +62,77 @@ describe("applyEvent", () => {
       }),
     ).rejects.toBeInstanceOf(SyncGapError);
   });
+
+  it("ignores events before conversation historyFromSeq when requireConversation is true", async () => {
+    const db = openMessengerDatabase(`${accountKey}-cutover`);
+    await db.conversations.put({
+      accountKey,
+      id: conversationId,
+      kind: "direct",
+      title: "Peer",
+      historyFromSeq: 10,
+      unreadCount: 0,
+      isGuest: false,
+      isPinned: false,
+      updatedAt: Date.now(),
+    });
+    await db.syncCursors.put({ accountKey, conversationId, eventSeq: 8 });
+
+    await applyEvent(
+      db,
+      accountKey,
+      {
+        conversationId,
+        eventSeq: 9,
+        eventId: "e9",
+        type: "message.created",
+        payload: {
+          messageId: "m9",
+          clientMessageId: "c9",
+          content: "Old hidden",
+          authorId: "a1",
+          createdSeq: 9,
+        },
+      },
+      accountKey,
+      true,
+    );
+
+    expect(
+      await db.messages
+        .where("[accountKey+conversationId]")
+        .equals([accountKey, conversationId])
+        .count(),
+    ).toBe(0);
+    expect((await db.syncCursors.get([accountKey, conversationId]))?.eventSeq).toBe(8);
+
+    await db.syncCursors.put({ accountKey, conversationId, eventSeq: 9 });
+    await applyEvent(
+      db,
+      accountKey,
+      {
+        conversationId,
+        eventSeq: 10,
+        eventId: "e10",
+        type: "message.created",
+        payload: {
+          messageId: "m10",
+          clientMessageId: "c10",
+          content: "Visible",
+          authorId: "a1",
+          createdSeq: 10,
+        },
+      },
+      accountKey,
+      true,
+    );
+
+    expect(
+      await db.messages
+        .where("[accountKey+conversationId]")
+        .equals([accountKey, conversationId])
+        .count(),
+    ).toBe(1);
+    expect((await db.syncCursors.get([accountKey, conversationId]))?.eventSeq).toBe(10);
+  });
 });

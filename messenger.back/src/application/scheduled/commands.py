@@ -8,6 +8,7 @@ from ddf.application.uow import UnitOfWork
 from src.application.auth import AuthUser
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.media.repositories import MediaRepository
 from src.application.messaging.content import build_message_content, extract_media_blocks
 from src.application.messaging.dtos import SendMessageDTO
@@ -104,8 +105,10 @@ async def create_scheduled_message(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
 
+    await ensure_can_send(conversation, membership_repository)
     send_at = command.send_at.astimezone(UTC)
     if send_at <= datetime.now(UTC):
         raise ScheduledMessageInvalidError("sendAt must be in the future.")
@@ -214,12 +217,13 @@ async def update_scheduled_message(
     entity = await lock_pending(
         scheduled_id, actor=actor, scheduled_repository=scheduled_repository, revision=command.revision
     )
-    await require_active_membership(
+    conversation, _ = await require_active_membership(
         conversation_id=entity.conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
     )
+    await ensure_can_send(conversation, membership_repository)
     if command.message.client_message_id != entity.client_message_id:
         raise ScheduledMessageInvalidError("Cannot change clientMessageId.")
     if command.send_at <= datetime.now(UTC):

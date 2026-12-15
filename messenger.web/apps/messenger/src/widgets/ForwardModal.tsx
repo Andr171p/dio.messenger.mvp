@@ -41,7 +41,9 @@ function ForwardDialog() {
   }, [db, accountKey]);
 
   const items = useMemo(() => {
-    const list = conversations ?? [];
+    const list = (conversations ?? []).filter(
+      (chat) => !chat.blockedByMe && !chat.blockedByPeer,
+    );
     const q = filter.trim().toLowerCase();
     if (!q) return list.filter((c) => c.id !== forward?.conversationId);
     return list.filter(

@@ -33,6 +33,7 @@ import {
   Pause,
   PencilSimple,
   Play,
+  Prohibit,
   PushPin,
   Quotes,
   Scissors,
@@ -106,6 +107,7 @@ export const icons = {
   pause: Pause,
   stop: Stop,
   scissors: Scissors,
+  block: Prohibit,
   trash: Trash,
 
   // Message actions

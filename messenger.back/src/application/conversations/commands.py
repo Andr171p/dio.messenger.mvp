@@ -22,6 +22,7 @@ from src.application.conversations.dtos import (
 )
 from src.application.conversations.exceptions import ConversationNotFoundError
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import cancel_pending, notify_visibility
 from src.application.policies.helpers import assert_external_members_allowed
 from src.application.policies.repositories import ConversationPolicyRepository
 from src.domain.conversations import Conversation, ConversationType
@@ -31,7 +32,9 @@ from src.domain.notifications.events import GroupInvitation
 from src.domain.policies import default_conversation_policy
 
 if TYPE_CHECKING:
+    from src.application.itsm.repositories import ContextLinkRepository
     from src.application.messaging.repositories import ConversationEventStore
+    from src.application.scheduled.repositories import ScheduledMessageRepository
 
 
 async def conversation_dto(
@@ -40,10 +43,15 @@ async def conversation_dto(
     principal_id: UUID,
     membership_repository: MembershipRepository,
 ) -> ConversationDTO:
-    peer_id = None
+    peer = None
     if conversation.type is ConversationType.DIRECT:
         members = await membership_repository.list_active(conversation.id)
-        peer_id = next((m.principal_id for m in members if m.principal_id != principal_id), None)
+        peer = next((m for m in members if m.principal_id != principal_id), None)
+        membership = next((m for m in members if m.principal_id == principal_id), None)
+    else:
+        membership = await membership_repository.get_active(
+            conversation_id=conversation.id, principal_id=principal_id
+        )
     has_external = await membership_repository.has_role(conversation.id, role=MemberRole.GUEST)
     return ConversationDTO(
         id=conversation.id,
@@ -52,7 +60,10 @@ async def conversation_dto(
         title=conversation.title,
         description=conversation.description,
         avatar_url=conversation.avatar_url,
-        peer_id=peer_id,
+        peer_id=peer.principal_id if peer else None,
+        history_from_seq=membership.history_from_seq if membership else 1,
+        blocked_by_me=membership is not None and membership.blocked_at is not None,
+        blocked_by_peer=peer is not None and peer.blocked_at is not None,
         last_event_seq=conversation.last_event_seq,
         created_by=conversation.created_by,
         has_external_members=has_external,
@@ -170,6 +181,7 @@ async def create_direct_conversation(
     actor: AuthUser,
     conversation_repository: ConversationRepository,
     membership_repository: MembershipRepository,
+    outbox_store: OutboxStore,
     uow: UnitOfWork,
 ) -> ConversationDTO:
     if dto.peer_id == actor.user.id:
@@ -182,9 +194,21 @@ async def create_direct_conversation(
         principal_b=dto.peer_id,
     )
     if existing is not None:
-        return await conversation_dto(
+        result = await conversation_dto(
             existing, principal_id=actor.user.id, membership_repository=membership_repository
         )
+        if result.blocked_by_me or result.blocked_by_peer:
+            raise PermissionDeniedError("Cannot open a blocked conversation.")
+        membership = await membership_repository.get_active(
+            conversation_id=existing.id, principal_id=actor.user.id
+        )
+        if membership is not None and membership.hidden_at is not None:
+            membership.hidden_at = None
+            membership.updated_at = datetime.now(UTC)
+            await membership_repository.update(membership)
+            await notify_visibility(outbox_store, membership)
+            await uow.commit()
+        return result
 
     conversation = Conversation(
         organization_id=organization_id,
@@ -222,8 +246,9 @@ async def require_active_membership(
     actor: AuthUser,
     conversation_repository: ConversationRepository,
     membership_repository: MembershipRepository,
+    with_lock: bool = False,
 ) -> tuple[Conversation, ConversationMembership]:
-    conversation = await conversation_repository.read(conversation_id)
+    conversation = await conversation_repository.read(conversation_id, with_lock=with_lock)
     if conversation is None or conversation.organization_id != actor.user.organization_id:
         raise ConversationNotFoundError("Conversation not found.")
 
@@ -255,6 +280,7 @@ async def add_member(  # noqa: C901
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     if conversation.type is ConversationType.DIRECT:
         raise PermissionDeniedError("Cannot add members to a direct conversation.")
@@ -265,11 +291,9 @@ async def add_member(  # noqa: C901
     if role is MemberRole.GUEST and actor.user.is_customer:
         raise PermissionDeniedError("Customers cannot invite guests.")
 
-    locked = await conversation_repository.read(conversation_id, with_lock=True)
-    if locked is None:
-        raise ConversationNotFoundError("Conversation not found.")
-    conversation = locked
     existing = await membership_repository.find_member(conversation_id, dto.principal_id)
+    if existing is not None and existing.blocked_at is not None:
+        raise PermissionDeniedError("This member has blocked invitations to this group.")
     if existing is not None and existing.is_active:
         return ConversationMemberDTO.model_validate(existing, from_attributes=True)
 
@@ -325,6 +349,7 @@ async def add_member(  # noqa: C901
         )
     )
     await save_events_to_outbox(outbox_store, membership)
+    await notify_visibility(outbox_store, membership)
     if audit_repository is not None:
         await log_audit(
             audit_repository,
@@ -340,6 +365,23 @@ async def add_member(  # noqa: C901
     return ConversationMemberDTO.model_validate(membership, from_attributes=True)
 
 
+async def _member_to_remove(
+    actor_membership: ConversationMembership,
+    principal_id: UUID,
+    membership_repository: MembershipRepository,
+) -> ConversationMembership:
+    if actor_membership.role is not MemberRole.OWNER:
+        raise PermissionDeniedError("Insufficient permissions to remove members.")
+    member = await membership_repository.get_active(
+        conversation_id=actor_membership.conversation_id, principal_id=principal_id
+    )
+    if member is None:
+        raise ConversationNotFoundError("Member not found.")
+    if member.role is MemberRole.OWNER:
+        raise PermissionDeniedError("Cannot remove the conversation owner.")
+    return member
+
+
 async def remove_member(
     *,
     conversation_id: UUID,
@@ -347,42 +389,54 @@ async def remove_member(
     actor: AuthUser,
     conversation_repository: ConversationRepository,
     membership_repository: MembershipRepository,
+    context_link_repository: ContextLinkRepository,
+    scheduled_repository: ScheduledMessageRepository,
     event_store: ConversationEventStore,
     outbox_store: OutboxStore,
     uow: UnitOfWork,
     audit_repository: AuditRepository | None = None,
+    successor_id: UUID | None = None,
+    block: bool = False,
 ) -> None:
-    await conversation_repository.read(conversation_id, with_lock=True)
     conversation, actor_membership = await require_active_membership(
         conversation_id=conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     if conversation.type is ConversationType.DIRECT:
         raise PermissionDeniedError("Cannot remove members from a direct conversation.")
 
     self_leave = principal_id == actor.user.id
-    if not self_leave and actor_membership.role is not MemberRole.OWNER:
-        raise PermissionDeniedError("Insufficient permissions to remove members.")
-
-    if self_leave and actor_membership.role is MemberRole.OWNER:
-        active = await membership_repository.list_active(conversation_id)
-        if any(member.principal_id != actor.user.id for member in active):
-            raise PermissionDeniedError("Transfer ownership before leaving the group.")
-
-    target = await membership_repository.get_active(
-        conversation_id=conversation_id,
-        principal_id=principal_id,
-    )
-    if target is None:
-        raise ConversationNotFoundError("Member not found.")
-    if target.role is MemberRole.OWNER and not self_leave:
-        raise PermissionDeniedError("Cannot remove the conversation owner.")
+    close_group = False
+    if self_leave:
+        target = actor_membership
+        if successor_id is not None:
+            await _stage_ownership_transfer(
+                conversation=conversation,
+                owner=actor_membership,
+                principal_id=successor_id,
+                conversation_repository=conversation_repository,
+                membership_repository=membership_repository,
+                event_store=event_store,
+                audit_repository=audit_repository,
+            )
+        elif actor_membership.role is MemberRole.OWNER:
+            active = await membership_repository.list_active(conversation_id)
+            if any(member.principal_id != actor.user.id for member in active):
+                raise PermissionDeniedError("Transfer ownership before leaving the group.")
+            close_group = True
+    else:
+        if successor_id is not None or block:
+            raise PermissionDeniedError("Only a leaving member can specify these options.")
+        target = await _member_to_remove(actor_membership, principal_id, membership_repository)
 
     seq = await conversation_repository.allocate_event_seq(conversation.id)
     target.left_at = datetime.now(UTC)
     target.updated_at = target.left_at
+    if block and not close_group:
+        target.blocked_at = target.left_at
     target.register_removed(event_seq=seq, removed_by_id=actor.user.id)
     await membership_repository.update(target)
     await event_store.append(
@@ -399,6 +453,13 @@ async def remove_member(
         )
     )
     await save_events_to_outbox(outbox_store, target)
+    await cancel_pending(scheduled_repository, outbox_store, target)
+    await notify_visibility(outbox_store, target)
+    if close_group:
+        conversation.last_event_seq = seq
+        conversation.updated_at = conversation.deleted_at = target.left_at
+        await conversation_repository.update(conversation)
+        await _unlink_closed_group(conversation, actor, context_link_repository, audit_repository)
     if audit_repository is not None:
         await log_audit(
             audit_repository,
@@ -411,6 +472,30 @@ async def remove_member(
             summary={"removedById": str(actor.user.id)},
         )
     await uow.commit()
+
+
+async def _unlink_closed_group(
+    conversation: Conversation,
+    actor: AuthUser,
+    context_link_repository: ContextLinkRepository,
+    audit_repository: AuditRepository | None,
+) -> None:
+    # A ticket can only have one linked group. Release it in the same transaction.
+    link = await context_link_repository.get_by_conversation(conversation.id)
+    if link is None:
+        return
+    await context_link_repository.delete(link)
+    if audit_repository is not None:
+        await log_audit(
+            audit_repository,
+            organization_id=conversation.organization_id,
+            actor_id=actor.user.id,
+            action="context_link.deleted",
+            conversation_id=conversation.id,
+            resource_type=link.resource_type,
+            resource_id=link.resource_id,
+            summary={"provider": link.provider},
+        )
 
 
 async def update_group_avatar(
@@ -473,19 +558,43 @@ async def transfer_group_ownership(
     actor: AuthUser,
     conversation_repository: ConversationRepository,
     membership_repository: MembershipRepository,
+    event_store: ConversationEventStore,
+    audit_repository: AuditRepository,
     uow: UnitOfWork,
 ) -> None:
-    await conversation_repository.read(conversation_id, with_lock=True)
     conversation, owner = await require_active_membership(
         conversation_id=conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
+    await _stage_ownership_transfer(
+        conversation=conversation,
+        owner=owner,
+        principal_id=principal_id,
+        conversation_repository=conversation_repository,
+        membership_repository=membership_repository,
+        event_store=event_store,
+        audit_repository=audit_repository,
+    )
+    await uow.commit()
+
+
+async def _stage_ownership_transfer(
+    *,
+    conversation: Conversation,
+    owner: ConversationMembership,
+    principal_id: UUID,
+    conversation_repository: ConversationRepository,
+    membership_repository: MembershipRepository,
+    event_store: ConversationEventStore,
+    audit_repository: AuditRepository | None,
+) -> None:
     if conversation.type is not ConversationType.GROUP or owner.role is not MemberRole.OWNER:
         raise PermissionDeniedError("Only the group owner can transfer ownership.")
     target = await membership_repository.get_active(
-        conversation_id=conversation_id, principal_id=principal_id
+        conversation_id=conversation.id, principal_id=principal_id
     )
     if (
         target is None
@@ -498,4 +607,23 @@ async def transfer_group_ownership(
     owner.updated_at = target.updated_at = datetime.now(UTC)
     await membership_repository.update(owner)
     await membership_repository.update(target)
-    await uow.commit()
+    seq = await conversation_repository.allocate_event_seq(conversation.id)
+    await event_store.append(
+        ConversationEvent(
+            conversation_id=conversation.id,
+            organization_id=conversation.organization_id,
+            seq=seq,
+            type="conversation.updated",
+            payload={"ownerId": str(target.principal_id), "previousOwnerId": str(owner.principal_id)},
+        )
+    )
+    if audit_repository is not None:
+        await log_audit(
+            audit_repository,
+            organization_id=conversation.organization_id,
+            actor_id=owner.principal_id,
+            action="conversation.owner_transferred",
+            conversation_id=conversation.id,
+            resource_type="membership",
+            resource_id=str(target.principal_id),
+        )

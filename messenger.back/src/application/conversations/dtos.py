@@ -30,6 +30,19 @@ class TransferOwnershipDTO(BaseModel):
     principal_id: UUID
 
 
+class HideDirectConversationDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True, extra="forbid")
+
+    block: bool = False
+
+
+class LeaveGroupDTO(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True, extra="forbid")
+
+    successor_id: UUID | None = None
+    block: bool = False
+
+
 class CreateGroupConversationDTO(BaseModel):
     model_config = ConfigDict(
         alias_generator=to_camel, populate_by_name=True, frozen=True, str_strip_whitespace=True
@@ -93,6 +106,9 @@ class ConversationDTO(BaseModel):
     last_event_seq: NonNegativeInt
     created_by: UUID
     has_external_members: bool = False
+    history_from_seq: NonNegativeInt = 1
+    blocked_by_me: bool = False
+    blocked_by_peer: bool = False
 
 
 class InviteCatalogUserDTO(BaseModel):

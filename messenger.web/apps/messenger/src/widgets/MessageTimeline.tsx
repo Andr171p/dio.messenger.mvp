@@ -56,14 +56,13 @@ export function MessageTimeline() {
   const [historyState, setHistoryState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
-  const kind = useLiveQuery(
+  const conversation = useLiveQuery(
     async () =>
-      db && conversationId
-        ? (await db.conversations.get(conversationId))?.kind
-        : undefined,
+      db && conversationId ? await db.conversations.get(conversationId) : undefined,
     [db, conversationId],
   );
-  const isGroup = kind === "group";
+  const isGroup = conversation?.kind === "group";
+  const readOnly = Boolean(conversation?.blockedByMe || conversation?.blockedByPeer);
   const threadId = useUiStore((s) => s.selectedThreadId);
   useEffect(() => {
     if (!conversationId || !sync) return;
@@ -491,6 +490,7 @@ export function MessageTimeline() {
                   </div>
                   <MessageBubble
                     message={message}
+                    readOnly={readOnly}
                     onPreview={setViewingMedia}
                     status={status}
                     receiptCount={
@@ -573,11 +573,12 @@ export function MessageTimeline() {
           message={menu.message}
           conversationId={conversationId}
           userId={session?.userId}
+          readOnly={readOnly}
           onShowReaders={(messageId, anchor) =>
             setReaderSource({ conversationId, messageId, anchor })
           }
           onCreateTicket={
-            myRole && myRole !== "guest"
+            myRole && myRole !== "guest" && !readOnly
               ? (id) => setTicketSource({ conversationId, id })
               : undefined
           }
