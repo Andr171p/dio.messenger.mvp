@@ -96,8 +96,11 @@ async def run_scheduled_worker() -> None:
     pg_config = PostgresConfig()
     engine, sessionmaker = create_database(pg_config)
     worker_config = ScheduledWorkerConfig()
-    directory = AuthorDirectory(worker_config, SrvIamConfig()) if worker_config.iam_enabled else None
-    if directory is None:
+    directory = None
+    if worker_config.iam_enabled:
+        iam_config = SrvIamConfig()  # type: ignore[call-arg]
+        directory = AuthorDirectory(worker_config, iam_config)
+    else:
         logger.warning("Scheduled author verification via IAM is disabled")
 
     logger.info("Scheduled message worker started (poll_interval=%ss)", worker_config.poll_interval)
