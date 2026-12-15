@@ -66,12 +66,18 @@
 }
 .count span {
   position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
   pointer-events: none;
   top: -3px;
   right: -3px;
+  min-width: 18px;
+  height: 18px;
   font-size: 11px;
-  border-radius: 12px;
+  line-height: 1;
+  border-radius: 999px;
   background: var(--dio-action);
   color: var(--dio-on-action);
-  padding: 2px 5px;
+  padding-inline: 3px;
 }
