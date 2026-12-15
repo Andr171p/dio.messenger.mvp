@@ -63,6 +63,8 @@ class MembershipMapper:
             last_read_message_seq=entity.last_read_message_seq,
             last_delivered_message_seq=entity.last_delivered_message_seq,
             history_from_seq=entity.history_from_seq,
+            hidden_at=entity.hidden_at,
+            blocked_at=entity.blocked_at,
         )
 
     @staticmethod
@@ -81,6 +83,8 @@ class MembershipMapper:
             last_read_message_seq=model.last_read_message_seq,
             last_delivered_message_seq=model.last_delivered_message_seq,
             history_from_seq=model.history_from_seq,
+            hidden_at=model.hidden_at,
+            blocked_at=model.blocked_at,
         )
 
 
@@ -116,6 +120,7 @@ class SqlAlchemyConversationRepository(SqlAlchemyRepository[Conversation, Conver
                 ConversationOrm.organization_id == organization_id,
                 ConversationOrm.deleted_at.is_(None),
                 ConversationMemberOrm.principal_id == principal_id,
+                ConversationMemberOrm.hidden_at.is_(None),
                 ConversationMemberOrm.left_at.is_(None),
                 ConversationMemberOrm.deleted_at.is_(None),
             )
@@ -123,6 +128,21 @@ class SqlAlchemyConversationRepository(SqlAlchemyRepository[Conversation, Conver
         )
         result = await self._session.scalars(stmt)
         return [self.data_mapper.from_model(model) for model in result.all()]
+
+    async def list_blocked(self, *, organization_id: UUID, principal_id: UUID) -> list[Conversation]:
+        stmt = (
+            select(ConversationOrm)
+            .join(ConversationMemberOrm, ConversationMemberOrm.conversation_id == ConversationOrm.id)
+            .where(
+                ConversationOrm.organization_id == organization_id,
+                ConversationOrm.deleted_at.is_(None),
+                ConversationMemberOrm.principal_id == principal_id,
+                ConversationMemberOrm.blocked_at.is_not(None),
+                ConversationMemberOrm.deleted_at.is_(None),
+            )
+            .order_by(ConversationMemberOrm.blocked_at.desc())
+        )
+        return [self.data_mapper.from_model(row) for row in await self._session.scalars(stmt)]
 
     async def find_direct_between(
         self,
@@ -153,6 +173,7 @@ class SqlAlchemyConversationRepository(SqlAlchemyRepository[Conversation, Conver
                 member_b.c.left_at.is_(None),
                 member_b.c.deleted_at.is_(None),
             )
+            .with_for_update(of=ConversationOrm)
             .limit(1)
         )
         model = await self._session.scalar(stmt)
@@ -208,6 +229,15 @@ class SqlAlchemyMembershipRepository(SqlAlchemyRepository[ConversationMembership
         )
         result = await self._session.scalars(stmt)
         return [self.data_mapper.from_model(model) for model in result.all()]
+
+    async def has_active_block(self, conversation_id: UUID) -> bool:
+        stmt = select(ConversationMemberOrm.id).where(
+            ConversationMemberOrm.conversation_id == conversation_id,
+            ConversationMemberOrm.blocked_at.is_not(None),
+            ConversationMemberOrm.left_at.is_(None),
+            ConversationMemberOrm.deleted_at.is_(None),
+        )
+        return await self._session.scalar(stmt.limit(1)) is not None
 
     async def has_role(self, conversation_id: UUID, *, role: MemberRole) -> bool:
         stmt = (

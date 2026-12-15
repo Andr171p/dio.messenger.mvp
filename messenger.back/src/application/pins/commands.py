@@ -11,6 +11,7 @@ from src.application.auth import AuthUser
 from src.application.auth.exceptions import PermissionDeniedError
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.messaging.enrich import snapshot_text_from_content
 from src.application.messaging.exceptions import MessageNotFoundError
 from src.application.messaging.formatting import visible_formatted_text
@@ -53,12 +54,19 @@ async def pin_message(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     if is_guest_membership(membership):
         raise PermissionDeniedError("Guests cannot pin messages.")
 
+    await ensure_can_send(conversation, membership_repository)
     message = await message_repository.read(command.message_id)
-    if message is None or message.conversation_id != conversation_id or message.is_tombstone:
+    if (
+        message is None
+        or message.created_seq < membership.history_from_seq
+        or message.conversation_id != conversation_id
+        or message.is_tombstone
+    ):
         raise MessageNotFoundError("Message not found.")
 
     existing = await pin_repository.get(
@@ -146,7 +154,11 @@ async def unpin_message(
         raise PermissionDeniedError("Guests cannot pin messages.")
 
     message = await message_repository.read(message_id)
-    if message is None or message.conversation_id != conversation_id:
+    if (
+        message is None
+        or message.created_seq < membership.history_from_seq
+        or message.conversation_id != conversation_id
+    ):
         raise MessageNotFoundError("Message not found.")
 
     existing = await pin_repository.get(

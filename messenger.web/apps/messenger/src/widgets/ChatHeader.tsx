@@ -15,7 +15,11 @@ import {
   userLabel,
   type Profile,
 } from "../features/conversation/profiles.js";
-import { wipeConversation } from "@dio/messenger-core";
+import {
+  ConversationActionButtons,
+  ConversationActionDialog,
+  type ConversationAction,
+} from "./ConversationActions.js";
 import { ManageGroupDialog } from "./ManageGroupDialog.js";
 import { ChatMemberPicker } from "./ChatMemberPicker.js";
 import { ChatSharedContent } from "./ChatSharedContent.js";
@@ -54,6 +58,7 @@ export function ChatHeader() {
   const [manage, setManage] = useState(false);
   const [memberMenu, setMemberMenu] = useState<string>();
   const [more, setMore] = useState(false);
+  const [action, setAction] = useState<ConversationAction>();
   const [adding, setAdding] = useState(false);
   const [memberError, setMemberError] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -211,33 +216,9 @@ export function ChatHeader() {
   const title =
     conversation?.kind === "direct" && peer ? userLabel(peer) : chatTitle(conversation);
   const photo = photoUrl(peer ? peer.avatarUrl : conversation?.avatarUrl);
-  async function leaveGroup() {
-    if (!http || !conversationId || !session || removing) return;
-    if (role === "owner" && (members.data?.length ?? 0) > 1) {
-      setMemberError("Перед выходом передайте владение группой.");
-      return;
-    }
-    if (!window.confirm(`Выйти из группы «${title}»?`)) return;
-    setRemoving(true);
-    setMemberError("");
-    try {
-      await http.request(
-        `/v1/conversations/${conversationId}/members/${session.userId}`,
-        { method: "DELETE" },
-      );
-      setInfoFor(undefined);
-      if (useUiStore.getState().selectedConversationId === conversationId)
-        useUiStore.getState().setSelectedConversation(null);
-      if (accountKey && db) await wipeConversation(db, accountKey, conversationId);
-      void sync?.synchronize().catch(() => undefined);
-    } catch {
-      setMemberError("Не удалось выйти из группы.");
-    } finally {
-      setRemoving(false);
-    }
-  }
 
   function openInfo() {
+    setAction(undefined);
     setManage(false);
     setMemberMenu(undefined);
     setMemberError("");
@@ -360,7 +341,10 @@ export function ChatHeader() {
                   <button
                     type="button"
                     disabled={removing}
-                    onClick={() => void leaveGroup()}
+                    onClick={() => {
+                      setMore(false);
+                      setAction("leave");
+                    }}
                   >
                     <Icon name="logout" size={24} />
                     Выйти
@@ -377,6 +361,15 @@ export function ChatHeader() {
                   </button>
                   {more && (
                     <div className={dialog.chatMenu} aria-label="Действия чата">
+                      {conversation?.kind === "direct" && (
+                        <ConversationActionButtons
+                          chat={conversation}
+                          onAction={(choice) => {
+                            setMore(false);
+                            setAction(choice);
+                          }}
+                        />
+                      )}
                       <button
                         type="button"
                         disabled={conversation?.kind !== "group" || !role}
@@ -561,6 +554,14 @@ export function ChatHeader() {
               )}
             </section>
           </ChatDialog>
+          {action && conversation && (
+            <ConversationActionDialog
+              chat={conversation}
+              action={action}
+              onClose={() => setAction(undefined)}
+              onSuccess={() => setInfoFor(undefined)}
+            />
+          )}
           {manage && canManage && conversation?.kind === "group" && (
             <ManageGroupDialog
               id={conversationId}

@@ -204,11 +204,14 @@ async def _is_active_member(
     organization_id: UUID,
 ) -> bool:
     async with sessionmaker() as session:
-        membership = await SqlAlchemyMembershipRepository(session).get_active(
+        memberships = SqlAlchemyMembershipRepository(session)
+        membership = await memberships.get_active(
             conversation_id=conversation_id,
             principal_id=user_id,
         )
-    return membership is not None and membership.organization_id == organization_id
+        if membership is None or membership.organization_id != organization_id or membership.hidden_at:
+            return False
+        return not await memberships.has_active_block(conversation_id)
 
 
 def _as_uuid(value: object) -> UUID | None:

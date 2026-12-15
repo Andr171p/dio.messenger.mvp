@@ -21,6 +21,8 @@ class ConversationMembership(AggregateRoot):
     last_read_message_seq: int = 0
     last_delivered_message_seq: int = 0
     history_from_seq: int = 1
+    hidden_at: datetime | None = None
+    blocked_at: datetime | None = None
 
     @property
     def is_active(self) -> bool:

@@ -1,5 +1,6 @@
 import type {
   AccountKey,
+  BlockedConversation,
   ConversationEvent,
   PresenceState,
   SyncManifest,
@@ -35,6 +36,14 @@ export interface SyncEngine {
   stop(): Promise<void>;
   requestFlush(): void;
   synchronize(): Promise<void>;
+  hideConversation(conversationId: string, block?: boolean): Promise<void>;
+  leaveConversation(
+    conversationId: string,
+    successorId?: string,
+    block?: boolean,
+  ): Promise<void>;
+  unblockConversation(conversationId: string): Promise<void>;
+  fetchBlockedConversations(): Promise<BlockedConversation[]>;
   pauseSending(): void;
   watchConversation(conversationId: string): () => void;
   loadHistory(
@@ -62,6 +71,9 @@ export interface SyncEngine {
 
 interface ApiConversation {
   peerId?: string;
+  blockedByMe?: boolean;
+  blockedByPeer?: boolean;
+  historyFromSeq?: number;
   description?: string | null;
   avatarUrl?: string | null;
   id: string;
@@ -135,7 +147,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   let syncing: Promise<void> | null = null;
   let stopped = false;
   let accessVerified = false;
-  const revoked = new Set<string>();
+  // Only a manifest requested after revocation can restore a conversation.
+  const revoked = new Map<string, number>();
+  let revision = 0;
 
   const notify = (patch: Partial<SyncStatus>) => {
     Object.assign(status, patch);
@@ -154,6 +168,37 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     typingByConversation.clear();
     recordingByConversation.clear();
     notifyPresence();
+  }
+
+  async function revokeConversation(conversationId: string) {
+    const wasRevoked = revoked.has(conversationId);
+    revoked.set(conversationId, ++revision);
+    ws.unsubscribeConversation(conversationId);
+    pendingPulls.delete(conversationId);
+    delivered.delete(conversationId);
+    typingByConversation.delete(conversationId);
+    recordingByConversation.delete(conversationId);
+    if (!wasRevoked) options.onAccessRevoked?.(conversationId);
+    await wipeConversation(options.db, options.accountKey, conversationId);
+  }
+
+  function refreshVisibility() {
+    // A change may arrive while an older manifest is still being applied.
+    const next = syncing ? syncing.then(synchronize, synchronize) : synchronize();
+    void next.catch(() => undefined);
+  }
+
+  async function removeConversation(
+    conversationId: string,
+    action: "hide" | "leave",
+    body: { block: boolean; successorId?: string },
+  ) {
+    await options.http.post<void>(
+      `/v1/conversations/${conversationId}/${action}`,
+      body,
+    );
+    await revokeConversation(conversationId);
+    refreshVisibility();
   }
 
   async function acknowledgeDelivery(conversationId: string, seq: number) {
@@ -204,14 +249,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       }
     },
     onAccessRevoked: ({ conversationId }) => {
-      revoked.add(conversationId);
-      options.onAccessRevoked?.(conversationId);
-      void (async () => {
-        ws.unsubscribeConversation(conversationId);
-        await wipeConversation(options.db, options.accountKey, conversationId);
-      })().catch(() => undefined);
+      void revokeConversation(conversationId).catch(() => undefined);
     },
     onEphemeral: ({ type, payload }) => {
+      if (type === "conversation.visibility_changed") {
+        refreshVisibility();
+        return;
+      }
       if (type.startsWith("scheduled_message.")) {
         void refreshScheduled(options.db, options.http).catch(() => undefined);
         return;
@@ -221,7 +265,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           type === "typing.updated" ? typingByConversation : recordingByConversation;
         const conversationId =
           typeof payload.conversationId === "string" ? payload.conversationId : null;
-        if (!conversationId) return;
+        if (!conversationId || revoked.has(conversationId)) return;
         const userIds = Array.isArray(payload.userIds)
           ? payload.userIds.filter((u): u is string => typeof u === "string")
           : typeof payload.userId === "string"
@@ -369,9 +413,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       options.db.syncCursors,
       options.db.polls,
       async () => {
+        const existing = await options.db.conversations.get(conversationId);
         if (
           revoked.has(conversationId) ||
-          !(await options.db.conversations.get(conversationId))
+          !existing ||
+          historyFromSeq < (existing.historyFromSeq ?? 1)
         )
           return;
         const cursor = await options.db.syncCursors.get([
@@ -400,10 +446,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 : last,
             undefined,
           );
-        const existing = await options.db.conversations.get(conversationId);
         await options.db.conversations.put({
-          accountKey: options.accountKey,
-          id: conversationId,
           ...existing,
           title: snap.conversation.title?.trim() || existing?.title || "Беседа",
           lastMessagePreview: latest?.content.slice(0, 120),
@@ -472,7 +515,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
   async function applyManifest(
     manifest: SyncManifest,
-    previouslyRevoked: Set<string>,
+    startRevision: number,
   ): Promise<void> {
     const allowed = new Set(manifest.conversations.map((c) => c.conversationId));
 
@@ -483,19 +526,44 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     for (const local of localConversations) {
       if (!allowed.has(local.id)) {
-        ws.unsubscribeConversation(local.id);
-        options.onAccessRevoked?.(local.id);
-        await wipeConversation(options.db, options.accountKey, local.id);
+        await revokeConversation(local.id);
       }
     }
 
     const directory = await getConversationDirectory();
     for (const entry of manifest.conversations) {
       const conversationId = entry.conversationId;
-      if (previouslyRevoked.has(conversationId)) revoked.delete(conversationId);
-      if (revoked.has(conversationId)) continue;
+      if ((revoked.get(conversationId) ?? 0) > startRevision) continue;
+      revoked.delete(conversationId);
       const meta = directory.get(conversationId);
-      const existing = await options.db.conversations.get(conversationId);
+      let existing = await options.db.conversations.get(conversationId);
+      const historyFromSeq = Math.max(
+        entry.historyFromSeq ?? 1,
+        meta?.historyFromSeq ?? 1,
+        existing?.historyFromSeq ?? 1,
+      );
+      const cursor = await options.db.syncCursors.get([
+        options.accountKey,
+        conversationId,
+      ]);
+      let afterSeq = cursor?.eventSeq ?? 0;
+      // An offline device can miss both deletion and reopening. Its cursor may
+      // already be at the new boundary, so a gap check alone is insufficient.
+      // Older clients did not store the boundary. Groups could already have
+      // one on joining, so keep their drafts when the cursor covers that join.
+      const historyChanged =
+        existing?.historyFromSeq !== undefined
+          ? historyFromSeq > existing.historyFromSeq
+          : historyFromSeq > 1 &&
+            (existing?.kind === "direct" || afterSeq < historyFromSeq);
+      if (existing && historyChanged) {
+        options.onAccessRevoked?.(conversationId);
+        await wipeConversation(options.db, options.accountKey, conversationId);
+        existing = undefined;
+        afterSeq = 0;
+        void refreshScheduled(options.db, options.http).catch(() => undefined);
+      }
+      if (revoked.has(conversationId)) continue;
       await options.db.conversations.put({
         accountKey: options.accountKey,
         id: conversationId,
@@ -507,6 +575,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           entry.title ||
           (meta?.type === "direct" ? "Личный чат" : "Беседа"),
         peerId: meta?.peerId ?? existing?.peerId,
+        blockedByMe: meta?.blockedByMe ?? existing?.blockedByMe,
+        blockedByPeer: meta?.blockedByPeer ?? existing?.blockedByPeer,
+        historyFromSeq,
         avatarUrl:
           meta?.avatarUrl === null && meta.type?.toLowerCase() === "group"
             ? undefined
@@ -531,12 +602,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         updatedAt: existing?.updatedAt ?? Date.now(),
       });
 
-      const cursor = await options.db.syncCursors.get([
-        options.accountKey,
-        conversationId,
-      ]);
-      const afterSeq = cursor?.eventSeq ?? 0;
-      const historyFromSeq = entry.historyFromSeq ?? 1;
+      if (revoked.has(conversationId)) continue;
       delivered.set(
         conversationId,
         Math.max(
@@ -544,18 +610,15 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           entry.lastDeliveredMessageSeq ?? 0,
         ),
       );
-      if (afterSeq > 0 && afterSeq + 1 < historyFromSeq) {
-        // Cursor behind retained history → snapshot
-        await applySnapshot(conversationId);
-        continue;
-      }
-
       ws.subscribeConversation(conversationId);
 
-      if (entry.lastEventSeq > afterSeq) {
+      if (entry.lastEventSeq > afterSeq || afterSeq + 1 < historyFromSeq) {
         try {
           // Prefer snapshot for cold start on busy chats (avoids hundreds of delta pages).
-          if (afterSeq === 0 && entry.lastEventSeq > 80) {
+          if (
+            afterSeq + 1 < historyFromSeq ||
+            (afterSeq === 0 && entry.lastEventSeq > 80)
+          ) {
             await applySnapshot(conversationId);
           } else {
             await pullConversationUntilCaughtUp(conversationId, entry.lastEventSeq);
@@ -687,6 +750,15 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       }
     } catch (error) {
       if (
+        !syncing &&
+        !revoked.has(conversationId) &&
+        error instanceof HttpError &&
+        (error.status === 403 || error.status === 404)
+      ) {
+        // Verify lost access via the manifest if the WS notification was missed.
+        refreshVisibility();
+      }
+      if (
         error instanceof SyncGapError ||
         (error instanceof HttpError && error.status === 409)
       )
@@ -698,11 +770,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   async function runSync(): Promise<void> {
     const started = performance.now();
     accessVerified = false;
-    const previouslyRevoked = new Set(revoked);
+    const startRevision = revision;
     notify({ runtime: "syncing" });
     try {
       const manifest = await options.http.get<SyncManifest>("/v1/sync/manifest");
-      await applyManifest(manifest, previouslyRevoked);
+      await applyManifest(manifest, startRevision);
       if (stopped) return;
       accessVerified = true;
       const pendingReads = await options.db.conversations
@@ -782,11 +854,27 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       outbox.requestFlush();
     },
     synchronize,
+    hideConversation(conversationId, block = false) {
+      return removeConversation(conversationId, "hide", { block });
+    },
+    leaveConversation(conversationId, successorId, block = false) {
+      return removeConversation(conversationId, "leave", { successorId, block });
+    },
+    async unblockConversation(conversationId) {
+      await options.http.request<void>(`/v1/blocked-conversations/${conversationId}`, {
+        method: "DELETE",
+      });
+      refreshVisibility();
+    },
+    fetchBlockedConversations() {
+      return options.http.get<BlockedConversation[]>("/v1/blocked-conversations");
+    },
     pauseSending() {
       accessVerified = false;
     },
     watchConversation(conversationId: string) {
-      ws.subscribeConversation(conversationId);
+      if (revoked.has(conversationId)) refreshVisibility();
+      else ws.subscribeConversation(conversationId);
       const refresh = () => {
         if (
           !stopped &&
@@ -811,17 +899,21 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       if (mainOnly) params.set("mainOnly", "true");
       if (beforeSeq !== undefined) params.set("beforeSeq", String(beforeSeq));
       if (aroundMessageId) params.set("aroundMessageId", aroundMessageId);
-      const messages = await options.http.get<ServerMessage[]>(
+      const page = await options.http.get<ServerMessage[]>(
         `/v1/conversations/${conversationId}/messages?${params}`,
       );
-      await options.db.transaction(
+      return options.db.transaction(
         "rw",
         options.db.messages,
         options.db.conversations,
         options.db.syncCursors,
         options.db.outbox,
         async () => {
-          if (!(await options.db.conversations.get(conversationId))) return;
+          const conversation = await options.db.conversations.get(conversationId);
+          if (!conversation || revoked.has(conversationId)) return [];
+          const messages = page.filter(
+            (message) => message.createdSeq >= (conversation.historyFromSeq ?? 1),
+          );
           const currentCursor = (await options.db.syncCursors.get(cursorKey))?.eventSeq;
           const pendingReactions = new Set<string>();
           const pending = await options.db.outbox
@@ -873,9 +965,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
               });
             }
           }
+          return messages;
         },
       );
-      return messages;
     },
     sendTyping(conversationId, started, activity) {
       ws.sendTyping(conversationId, started, activity);

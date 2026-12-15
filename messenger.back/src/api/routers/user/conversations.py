@@ -8,10 +8,12 @@ from src.api.dependencies.audit import AuditRepositoryDep
 from src.api.dependencies.auth import BearerToken, CurrentUser, iam_client
 from src.api.dependencies.conversations import ConversationRepositoryDep, MembershipRepositoryDep
 from src.api.dependencies.db import DBSession, OutboxDep
+from src.api.dependencies.itsm import ContextLinkRepositoryDep
 from src.api.dependencies.messaging import ConversationEventStoreDep, MessageRepositoryDep
 from src.api.dependencies.policies import ConversationPolicyRepositoryDep
 from src.api.dependencies.reactions import ReactionRepositoryDep
 from src.api.dependencies.realtime import EphemeralStoreDep
+from src.api.dependencies.scheduled import ScheduledMessageRepositoryDep
 from src.application.conversations import commands, queries
 from src.application.conversations.dtos import (
     AddMemberDTO,
@@ -21,6 +23,7 @@ from src.application.conversations.dtos import (
     CreateDirectConversationDTO,
     CreateGroupConversationDTO,
     InviteCatalogUserDTO,
+    LeaveGroupDTO,
     TransferOwnershipDTO,
     UpdateGroupAvatarDTO,
     UpdateGroupDTO,
@@ -60,6 +63,7 @@ async def create_direct_conversation(
     auth: CurrentUser,
     conversation_repository: ConversationRepositoryDep,
     membership_repository: MembershipRepositoryDep,
+    outbox_store: OutboxDep,
     session: DBSession,
 ) -> ConversationDTO:
     return await commands.create_direct_conversation(
@@ -67,6 +71,7 @@ async def create_direct_conversation(
         actor=auth,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        outbox_store=outbox_store,
         uow=session,
     )
 
@@ -114,6 +119,8 @@ async def transfer_group_owner(
     auth: CurrentUser,
     conversation_repository: ConversationRepositoryDep,
     membership_repository: MembershipRepositoryDep,
+    event_store: ConversationEventStoreDep,
+    audit_repository: AuditRepositoryDep,
     session: DBSession,
 ) -> None:
     await commands.transfer_group_ownership(
@@ -122,7 +129,44 @@ async def transfer_group_owner(
         actor=auth,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        event_store=event_store,
+        audit_repository=audit_repository,
         uow=session,
+    )
+
+
+@router.post(
+    "/{conversation_id}/leave",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Выйти из группы с передачей прав владельца и возможностью запретить повторное приглашение",
+)
+async def leave_group(
+    conversation_id: UUID,
+    dto: LeaveGroupDTO,
+    auth: CurrentUser,
+    session: DBSession,
+    conversation_repository: ConversationRepositoryDep,
+    membership_repository: MembershipRepositoryDep,
+    context_link_repository: ContextLinkRepositoryDep,
+    scheduled_repository: ScheduledMessageRepositoryDep,
+    event_store: ConversationEventStoreDep,
+    outbox_store: OutboxDep,
+    audit_repository: AuditRepositoryDep,
+) -> None:
+    await commands.remove_member(
+        conversation_id=conversation_id,
+        principal_id=auth.user.id,
+        actor=auth,
+        successor_id=dto.successor_id,
+        block=dto.block,
+        conversation_repository=conversation_repository,
+        membership_repository=membership_repository,
+        context_link_repository=context_link_repository,
+        scheduled_repository=scheduled_repository,
+        event_store=event_store,
+        outbox_store=outbox_store,
+        uow=session,
+        audit_repository=audit_repository,
     )
 
 
@@ -275,6 +319,8 @@ async def remove_member(
     session: DBSession,
     conversation_repository: ConversationRepositoryDep,
     membership_repository: MembershipRepositoryDep,
+    context_link_repository: ContextLinkRepositoryDep,
+    scheduled_repository: ScheduledMessageRepositoryDep,
     event_store: ConversationEventStoreDep,
     outbox_store: OutboxDep,
     audit_repository: AuditRepositoryDep,
@@ -285,6 +331,8 @@ async def remove_member(
         actor=auth,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        context_link_repository=context_link_repository,
+        scheduled_repository=scheduled_repository,
         event_store=event_store,
         outbox_store=outbox_store,
         uow=session,

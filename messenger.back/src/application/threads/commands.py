@@ -9,6 +9,7 @@ from src.application.auth import AuthUser
 from src.application.auth.exceptions import PermissionDeniedError
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.messaging.exceptions import MessageNotFoundError
 from src.application.messaging.repositories import ConversationEventStore, MessageRepository
 from src.application.threads.dtos import CreateThreadDTO, ThreadDTO
@@ -49,7 +50,9 @@ async def create_conversation_thread(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
+    await ensure_can_send(conversation, membership_repository)
 
     root = None
     if command.root_message_id is None:

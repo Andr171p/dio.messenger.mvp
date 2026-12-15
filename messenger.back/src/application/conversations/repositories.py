@@ -21,6 +21,8 @@ class ConversationRepository(Protocol):
         principal_id: UUID,
     ) -> list[Conversation]: ...
 
+    async def list_blocked(self, *, organization_id: UUID, principal_id: UUID) -> list[Conversation]: ...
+
     async def find_direct_between(
         self,
         *,

@@ -67,6 +67,19 @@ describe("wipeConversation", () => {
       isPinned: false,
       updatedAt: Date.now(),
     });
+    await db.scheduled.bulkPut(
+      [conversationId, "other-chat"].map((id, index) => ({
+        id: `sched-${index}`,
+        conversationId: id,
+        sendAt: new Date(Date.now() + 60_000).toISOString(),
+        revision: 1,
+        status: "pending" as const,
+        payload: {
+          clientMessageId: `sc-${index}`,
+          blocks: [{ type: "text" as const, text: "scheduled" }],
+        },
+      })),
+    );
 
     await wipeConversation(db, accountKey, conversationId);
 
@@ -75,6 +88,7 @@ describe("wipeConversation", () => {
     expect(await db.outbox.count()).toBe(0);
     expect(await db.syncCursors.count()).toBe(0);
     expect(await db.voiceUploads.toCollection().primaryKeys()).toEqual(["other-chat"]);
+    expect(await db.scheduled.toCollection().primaryKeys()).toEqual(["sched-1"]);
     expect(await db.conversations.get(conversationId)).toBeUndefined();
   });
 });

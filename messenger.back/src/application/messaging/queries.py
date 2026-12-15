@@ -180,4 +180,13 @@ async def get_events(
         history_from_seq=membership.history_from_seq,
         limit=page_limit,
     )
-    return [build_conversation_event_dto(item) for item in items]
+    events = []
+    for item in items:
+        event = build_conversation_event_dto(item)
+        # A later edit can contain the full text of a message outside this member's
+        # history. Preserve its sequence so the client can advance without a gap.
+        created_seq = event.payload.get("createdSeq")
+        if isinstance(created_seq, int) and created_seq < membership.history_from_seq:
+            event = event.model_copy(update={"payload": {}})
+        events.append(event)
+    return events

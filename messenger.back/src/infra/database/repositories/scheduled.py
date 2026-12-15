@@ -4,10 +4,12 @@ from uuid import UUID
 from ddf.application.exceptions import UniqueConstraintViolationError
 from ddf.infra.database.sqlalchemy.utils import get_constraint_name, is_unique_violation
 from sqlalchemy import delete, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.application.scheduled.exceptions import ScheduledMessageConflictError
 from src.domain.scheduled import ScheduledMessage, ScheduledMessageStatus
+from src.infra.database.models.conversations import ConversationMemberOrm
 from src.infra.database.models.scheduled import ScheduledMediaOrm, ScheduledMessageOrm
 
 
@@ -78,11 +80,23 @@ class SqlAlchemyScheduledMessageRepository:
         sender_id: UUID,
         conversation_id: UUID | None = None,
     ) -> list[ScheduledMessage]:
-        stmt = select(ScheduledMessageOrm).where(
-            ScheduledMessageOrm.organization_id == organization_id,
-            ScheduledMessageOrm.sender_id == sender_id,
-            ScheduledMessageOrm.status.in_(["pending", "failed"]),
-            ScheduledMessageOrm.deleted_at.is_(None),
+        stmt = (
+            select(ScheduledMessageOrm)
+            .join(
+                ConversationMemberOrm,
+                ConversationMemberOrm.conversation_id == ScheduledMessageOrm.conversation_id,
+            )
+            .where(
+                ScheduledMessageOrm.organization_id == organization_id,
+                ScheduledMessageOrm.sender_id == sender_id,
+                ScheduledMessageOrm.status.in_(["pending", "failed"]),
+                ScheduledMessageOrm.deleted_at.is_(None),
+                ConversationMemberOrm.principal_id == sender_id,
+                ConversationMemberOrm.left_at.is_(None),
+                ConversationMemberOrm.deleted_at.is_(None),
+                ConversationMemberOrm.hidden_at.is_(None),
+                ScheduledMessageOrm.created_at >= ConversationMemberOrm.joined_at,
+            )
         )
         if conversation_id is not None:
             stmt = stmt.where(ScheduledMessageOrm.conversation_id == conversation_id)
@@ -113,6 +127,54 @@ class SqlAlchemyScheduledMessageRepository:
             )
             if media_ids:
                 self._reserve(entity.id, media_ids)
+
+    async def cancel_for_member(self, *, conversation_id: UUID, sender_id: UUID) -> bool:
+        # Delivery locks a scheduled row first and then the chat. Never wait for it
+        # while holding the chat lock, or silently skip a message being delivered.
+        stmt = (
+            select(ScheduledMessageOrm.id, ScheduledMessageOrm.status)
+            .where(
+                ScheduledMessageOrm.conversation_id == conversation_id,
+                ScheduledMessageOrm.sender_id == sender_id,
+                ScheduledMessageOrm.status.in_(
+                    [ScheduledMessageStatus.PENDING.value, ScheduledMessageStatus.FAILED.value]
+                ),
+                ScheduledMessageOrm.deleted_at.is_(None),
+            )
+            .with_for_update(nowait=True)
+        )
+        try:
+            rows = (await self._session.execute(stmt)).all()
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
+                raise ScheduledMessageConflictError("Delivery in progress. Try again.") from exc
+            raise
+        if not rows:
+            return False
+        # Failed deliveries are terminal. Hide the draft without changing its outcome.
+        now = datetime.now(UTC)
+        failed = [uid for uid, status in rows if status == ScheduledMessageStatus.FAILED.value]
+        if failed:
+            await self._session.execute(
+                update(ScheduledMessageOrm)
+                .where(ScheduledMessageOrm.id.in_(failed))
+                .values(deleted_at=now, updated_at=now)
+            )
+        ids = [uid for uid, status in rows if status == ScheduledMessageStatus.PENDING.value]
+        if not ids:
+            return True
+        await self._session.execute(
+            update(ScheduledMessageOrm)
+            .where(ScheduledMessageOrm.id.in_(ids))
+            .values(
+                status=ScheduledMessageStatus.CANCELLED.value,
+                updated_at=now,
+                revision=ScheduledMessageOrm.revision + 1,
+                retry_at=None,
+            )
+        )
+        await self._session.execute(delete(ScheduledMediaOrm).where(ScheduledMediaOrm.scheduled_id.in_(ids)))
+        return True
 
     async def claim_due(self, *, limit: int, now: datetime | None = None) -> list[ScheduledMessage]:
         moment = now or datetime.now(UTC)

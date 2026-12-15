@@ -13,6 +13,7 @@ from src.application.audit.service import log_audit
 from src.application.auth import AuthUser
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.media.exceptions import MediaNotFoundError
 from src.application.media.repositories import MediaRepository
 from src.application.messaging.builders import build_message_dto
@@ -151,6 +152,7 @@ async def send_message(
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
 
     base_content = build_message_content(list(command.blocks))
@@ -160,7 +162,11 @@ async def send_message(
         client_message_id=command.client_message_id,
     )
     if existing is not None:
+        if existing.created_seq < membership.history_from_seq:
+            raise MessageNotFoundError("Message not found.")
         return _idempotent_or_conflict(existing, command)
+
+    await ensure_can_send(conversation, membership_repository, restore_with=outbox_store)
 
     forwarded_snapshot = None
     if command.forwarded_from is not None:
@@ -326,14 +332,19 @@ async def _load_own_message(
     membership_repository: MembershipRepository,
     message_repository: MessageRepository,
 ) -> tuple[Conversation, Message]:
-    conversation, _membership = await require_active_membership(
+    conversation, membership = await require_active_membership(
         conversation_id=conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     message = await message_repository.read(message_id)
-    if message is None or message.conversation_id != conversation_id:
+    if (
+        message is None
+        or message.conversation_id != conversation_id
+        or message.created_seq < membership.history_from_seq
+    ):
         raise MessageNotFoundError("Message not found.")
     if message.sender_id != actor.user.id:
         raise MessageNotFoundError("Message not found.")
@@ -364,6 +375,7 @@ async def edit_message(
         membership_repository=membership_repository,
         message_repository=message_repository,
     )
+    await ensure_can_send(conversation, membership_repository)
     _ensure_edit_window(message, config=settings)
     if "poll" in message.content:
         raise MessageContentInvalidError("Published polls cannot be edited.")

@@ -1,9 +1,12 @@
 from uuid import uuid4
 
-from src.domain.memberships.events import MemberJoined, MemberRemoved
+from ddf.application.events import serialize_event
+
+from src.domain.memberships.events import ConversationVisibilityChanged, MemberJoined, MemberRemoved
 from src.domain.messages.events import MessageCreated, MessageDeleted, MessageEdited
 from src.domain.reactions.events import ReactionAdded
-from src.infra.realtime.fanout import to_realtime_event
+from src.infra.realtime.fanout import publish_domain_event_payload, to_realtime_event
+from src.infra.realtime.rooms import user_room
 
 
 def test_message_created_maps_to_compact_realtime_event() -> None:
@@ -93,3 +96,30 @@ def test_member_removed_maps() -> None:
     assert realtime.type == "member.removed"
     assert realtime.payload["principalId"] == str(principal_id)
     assert realtime.payload["eventSeq"] == 5
+
+
+async def test_visibility_changed_publishes_only_to_user_room() -> None:
+    organization_id = uuid4()
+    conversation_id = uuid4()
+    principal_id = uuid4()
+    event = ConversationVisibilityChanged(
+        organization_id=organization_id,
+        conversation_id=conversation_id,
+        principal_id=principal_id,
+    )
+    published: list[tuple[object, object]] = []
+
+    async def publisher(realtime_event, *, to) -> None:
+        published.append((realtime_event, to))
+
+    await publish_domain_event_payload(
+        event_type=event.event_type,
+        payload=serialize_event(event),
+        publisher=publisher,
+    )
+
+    assert len(published) == 1
+    realtime, target_room = published[0]
+    assert target_room == user_room(organization_id=organization_id, user_id=principal_id)
+    assert realtime.type == "conversation.visibility_changed"
+    assert realtime.payload == {"conversationId": str(conversation_id)}

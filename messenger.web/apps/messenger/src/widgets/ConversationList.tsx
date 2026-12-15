@@ -7,6 +7,7 @@ import {
 } from "../features/conversation/profiles.js";
 import { NotificationSettings } from "../features/notifications/NotificationSettings.js";
 import { ProfileDialog } from "./ProfileDialog.js";
+import { ConversationButton } from "./ConversationButton.js";
 import { Avatar, Badge, Button, Icon } from "@dio/messenger-ui";
 import type { Conversation } from "@dio/messenger-core";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -96,9 +97,9 @@ export function ConversationList({ compact = false }: { compact?: boolean }) {
     return (
       <nav className={styles.compactRail} aria-label="Чаты">
         {(conversations ?? []).map((chat) => (
-          <button
+          <ConversationButton
             key={chat.id}
-            type="button"
+            chat={chat}
             aria-label={chatTitle(chat)}
             title={chatTitle(chat)}
             aria-current={selectedId === chat.id || undefined}
@@ -110,7 +111,7 @@ export function ConversationList({ compact = false }: { compact?: boolean }) {
                 {chat.unreadCount}
               </Badge>
             )}
-          </button>
+          </ConversationButton>
         ))}
       </nav>
     );
@@ -189,8 +190,8 @@ export function ConversationList({ compact = false }: { compact?: boolean }) {
       <ul className={[styles.list, "dio-scroll"].join(" ")}>
         {visible.map((conv) => (
           <li key={conv.id}>
-            <button
-              type="button"
+            <ConversationButton
+              chat={conv}
               aria-current={selectedId === conv.id || undefined}
               className={[
                 styles.item,
@@ -210,7 +211,9 @@ export function ConversationList({ compact = false }: { compact?: boolean }) {
                   <span className={styles.time}>{formatTime(conv.lastMessageAt)}</span>
                 </div>
                 <span className={styles.preview}>
-                  {maskSpoilers(stripMarkdown(conv.lastMessagePreview ?? "Нет сообщений"))}
+                  {maskSpoilers(
+                    stripMarkdown(conv.lastMessagePreview ?? "Нет сообщений"),
+                  )}
                 </span>
               </div>
               {conv.unreadCount > 0 ? (
@@ -220,7 +223,7 @@ export function ConversationList({ compact = false }: { compact?: boolean }) {
                   {conv.unreadCount}
                 </Badge>
               ) : null}
-            </button>
+            </ConversationButton>
           </li>
         ))}
       </ul>

@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversation_id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Выйти из группы с передачей прав владельца и возможностью запретить повторное приглашение */
+        post: operations["leave_group_v1_conversations__conversation_id__leave_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{conversation_id}/avatar": {
         parameters: {
             query?: never;
@@ -916,6 +933,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversation_id}/hide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Удалить личный чат у себя и при желании заблокировать собеседника */
+        post: operations["hide_direct_conversation_v1_conversations__conversation_id__hide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blocked-conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Мои блокировки */
+        get: operations["list_blocked_conversations_v1_blocked_conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blocked-conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Снять блокировку без восстановления истории или членства */
+        delete: operations["unblock_conversation_v1_blocked_conversations__conversation_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ws/tickets": {
         parameters: {
             query?: never;
@@ -1327,6 +1395,19 @@ export interface components {
              */
             createdAt: string;
         };
+        /** BlockedConversationDTO */
+        BlockedConversationDTO: {
+            /**
+             * Conversationid
+             * Format: uuid
+             */
+            conversationId: string;
+            type: components["schemas"]["ConversationType"];
+            /** Title */
+            title: string | null;
+            /** Peerid */
+            peerId: string | null;
+        };
         /** ConfirmTicketSuggestionDTO */
         ConfirmTicketSuggestionDTO: {
             /** Title */
@@ -1420,6 +1501,21 @@ export interface components {
              * @default false
              */
             hasExternalMembers: boolean;
+            /**
+             * Historyfromseq
+             * @default 1
+             */
+            historyFromSeq: number;
+            /**
+             * Blockedbyme
+             * @default false
+             */
+            blockedByMe: boolean;
+            /**
+             * Blockedbypeer
+             * @default false
+             */
+            blockedByPeer: boolean;
         };
         /** ConversationEventDTO */
         ConversationEventDTO: {
@@ -1678,6 +1774,14 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HideDirectConversationDTO */
+        HideDirectConversationDTO: {
+            /**
+             * Block
+             * @default false
+             */
+            block: boolean;
+        };
         /** ImageMeta */
         ImageMeta: {
             /**
@@ -1711,6 +1815,16 @@ export interface components {
             counterpartyId?: string | null;
             /** Principalkind */
             principalKind: string;
+        };
+        /** LeaveGroupDTO */
+        LeaveGroupDTO: {
+            /** Successorid */
+            successorId?: string | null;
+            /**
+             * Block
+             * @default false
+             */
+            block: boolean;
         };
         /**
          * LinkPreviewDTO
@@ -2881,6 +2995,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TransferOwnershipDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leave_group_v1_conversations__conversation_id__leave_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveGroupDTO"];
             };
         };
         responses: {
@@ -4768,6 +4915,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SyncManifestDTO"];
+                };
+            };
+        };
+    };
+    hide_direct_conversation_v1_conversations__conversation_id__hide_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HideDirectConversationDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_blocked_conversations_v1_blocked_conversations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockedConversationDTO"][];
+                };
+            };
+        };
+    };
+    unblock_conversation_v1_blocked_conversations__conversation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

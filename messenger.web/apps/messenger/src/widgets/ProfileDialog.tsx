@@ -13,6 +13,7 @@ import {
   type DeskUser,
   type Profile,
 } from "../features/conversation/profiles.js";
+import { BlockedConversations } from "./BlockedConversations.js";
 import { ChatDialog } from "./ChatDialog.js";
 import styles from "./NewChatModal.module.css";
 
@@ -26,7 +27,7 @@ export function ProfileDialog({
   onOpenChat?: () => void;
 }) {
   const { session } = useAuth();
-  const { http, desk, db, accountKey } = useRuntime();
+  const { http, desk, db, accountKey, sync } = useRuntime();
   const queries = useQueryClient();
   const profile = useProfiles([initial.id], true).get(initial.id) ?? initial;
   const own = initial.id === session?.userId;
@@ -112,9 +113,14 @@ export function ProfileDialog({
     setError("");
     try {
       await openDirect(http, db, accountKey, profile);
+      void sync?.synchronize().catch(() => undefined);
       onOpenChat();
-    } catch {
-      setError("Не удалось открыть переписку. Проверьте подключение.");
+    } catch (error) {
+      setError(
+        error instanceof HttpError && error.status === 403
+          ? "Личная переписка недоступна. Свои блокировки можно проверить в разделе «Мой профиль»."
+          : "Не удалось открыть переписку. Проверьте подключение.",
+      );
     } finally {
       setBusy(false);
     }
@@ -161,6 +167,7 @@ export function ProfileDialog({
               Удалить фото
             </Button>
           )}
+          <BlockedConversations />
         </>
       ) : (
         <Button disabled={busy || !http} loading={busy} onClick={() => void message()}>

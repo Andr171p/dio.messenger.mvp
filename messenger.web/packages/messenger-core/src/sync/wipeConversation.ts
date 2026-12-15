@@ -21,6 +21,7 @@ export async function wipeConversation(
       db.voiceUploads,
       db.mediaUploads,
       db.polls,
+      db.scheduled,
     ],
     async () => {
       await db.messages
@@ -58,6 +59,7 @@ export async function wipeConversation(
 
       await db.syncCursors.delete([accountKey, conversationId]);
       await db.polls.where("conversationId").equals(conversationId).delete();
+      await db.scheduled.where("conversationId").equals(conversationId).delete();
       await db.conversations.delete(conversationId);
     },
   );

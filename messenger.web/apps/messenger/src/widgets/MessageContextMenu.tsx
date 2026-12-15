@@ -20,6 +20,7 @@ export function MessageContextMenu(props: {
   message: LocalMessage;
   conversationId: string;
   userId?: string;
+  readOnly?: boolean;
   onClose: () => void;
   onCreateTicket?: (id: string) => void;
   onShowReaders: (id: string, anchor: DOMRect) => void;
@@ -88,7 +89,7 @@ export function MessageContextMenu(props: {
         buttons[(index + step + buttons.length) % buttons.length]?.focus();
       }}
     >
-      {!message.deletedAt && message.serverId && userId ? (
+      {!props.readOnly && !message.deletedAt && message.serverId && userId ? (
         <div className={styles.reactionBar} role="toolbar" aria-label="Реакции">
           {MENU_REACTIONS.map((emoji) => (
             <button
@@ -103,7 +104,8 @@ export function MessageContextMenu(props: {
         </div>
       ) : null}
       <div className={styles.contextMenu} role="menu">
-        {message.isOutgoing &&
+        {!props.readOnly &&
+        message.isOutgoing &&
         !message.serverId &&
         message.sendStatus === "failed" &&
         db &&
@@ -128,38 +130,42 @@ export function MessageContextMenu(props: {
             <Icon name="clock" size={18} /> Повторить отправку
           </button>
         ) : null}
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() =>
-            act(() =>
-              setReply({
-                localId: message.localId,
-                serverId: message.serverId,
-                preview: message.content,
-              }),
-            )
-          }
-        >
-          <Icon name="reply" size={18} /> Ответить
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!fragment.trim() || !!message.deletedAt}
-          onClick={() =>
-            act(() =>
-              setReply({
-                localId: message.localId,
-                serverId: message.serverId,
-                preview: message.content,
-                quoteText: Array.from(fragment).slice(0, 280).join(""),
-              }),
-            )
-          }
-        >
-          <Icon name="quote" size={18} /> Цитировать фрагмент
-        </button>
+        {!props.readOnly ? (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                act(() =>
+                  setReply({
+                    localId: message.localId,
+                    serverId: message.serverId,
+                    preview: message.content,
+                  }),
+                )
+              }
+            >
+              <Icon name="reply" size={18} /> Ответить
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!fragment.trim() || !!message.deletedAt}
+              onClick={() =>
+                act(() =>
+                  setReply({
+                    localId: message.localId,
+                    serverId: message.serverId,
+                    preview: message.content,
+                    quoteText: Array.from(fragment).slice(0, 280).join(""),
+                  }),
+                )
+              }
+            >
+              <Icon name="quote" size={18} /> Цитировать фрагмент
+            </button>
+          </>
+        ) : null}
         <button
           type="button"
           role="menuitem"
@@ -199,7 +205,11 @@ export function MessageContextMenu(props: {
             <Icon name="hash" size={18} /> Создать заявку
           </button>
         ) : null}
-        {!message.deletedAt && message.serverId && db && accountKey ? (
+        {!message.deletedAt &&
+        message.serverId &&
+        db &&
+        accountKey &&
+        (!props.readOnly || message.isPinned) ? (
           <button
             type="button"
             role="menuitem"
@@ -217,7 +227,8 @@ export function MessageContextMenu(props: {
             <Icon name="pin" size={18} /> {message.isPinned ? "Открепить" : "Закрепить"}
           </button>
         ) : null}
-        {message.isOutgoing &&
+        {!props.readOnly &&
+        message.isOutgoing &&
         message.serverId &&
         !message.deletedAt &&
         !message.pollId ? (

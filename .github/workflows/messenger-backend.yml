@@ -83,6 +83,11 @@ jobs:
       RABBIT_PORT: 5672
       RABBIT_USERNAME: messenger
       RABBIT_PASSWORD: messenger
+      SRV_IAM_BASE_URL: http://localhost:8001
+      S3_ENDPOINT_URL: http://localhost:9000
+      S3_ACCESS_KEY: test-access
+      S3_SECRET_KEY: test-secret
+      S3_BUCKET: test-bucket
       INTEGRATION: "1"
     steps:
       - uses: actions/checkout@v4

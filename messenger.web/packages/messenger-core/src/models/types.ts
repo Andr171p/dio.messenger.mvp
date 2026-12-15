@@ -1,12 +1,7 @@
 export type AccountKey = string;
 
 export type MessageSendStatus =
-  | "uploading"
-  | "queued"
-  | "sending"
-  | "sent"
-  | "retrying"
-  | "failed";
+  "uploading" | "queued" | "sending" | "sent" | "retrying" | "failed";
 
 export type OutboxStatus = "pending" | "processing" | "done" | "failed";
 
@@ -59,11 +54,21 @@ export interface LocalMessage {
 
 export type ConversationKind = "direct" | "group";
 
+export interface BlockedConversation {
+  conversationId: string;
+  type: ConversationKind;
+  title: string | null;
+  peerId?: string | null;
+}
+
 export interface Conversation {
   accountKey: AccountKey;
   id: string;
   title: string;
   peerId?: string;
+  blockedByMe?: boolean;
+  blockedByPeer?: boolean;
+  historyFromSeq?: number;
   description?: string;
   avatarUrl?: string;
   lastMessagePreview?: string;

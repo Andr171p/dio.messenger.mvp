@@ -9,7 +9,7 @@ from ddf.application.events import deserialize_event
 from ddf.application.realtime import Event, RealtimePublisher
 from ddf.domain.events import Event as DomainEvent
 
-from src.domain.memberships.events import MemberJoined, MemberRemoved
+from src.domain.memberships.events import ConversationVisibilityChanged, MemberJoined, MemberRemoved
 from src.domain.messages.events import MessageCreated, MessageDeleted, MessageEdited
 from src.domain.pins.events import MessagePinned, MessageUnpinned
 from src.domain.polls.events import PollClosed, PollCreated, PollVoted
@@ -250,19 +250,25 @@ async def publish_domain_event_payload(
     publisher: RealtimePublisher[Any],
 ) -> None:
     domain_event = deserialize_event(event_type, payload)
-    if isinstance(domain_event, ScheduledMessageChanged):
+    if isinstance(domain_event, (ScheduledMessageChanged, ConversationVisibilityChanged)):
+        if isinstance(domain_event, ScheduledMessageChanged):
+            target = domain_event.sender_id
+            name = f"scheduled_message.{domain_event.action}"
+        else:
+            target = domain_event.principal_id
+            name = domain_event.event_type
         # Private invalidation only. Never route through the conversation room.
         await publisher(
             _ensure_aware(
                 Event(
                     id=domain_event.event_id,
-                    type=f"scheduled_message.{domain_event.action}",
+                    type=name,
                     payload={"conversationId": str(domain_event.conversation_id)},
                     version=domain_event.version,
                     occurred_at=domain_event.occurred_on,
                 )
             ),
-            to=user_room(organization_id=domain_event.organization_id, user_id=domain_event.sender_id),
+            to=user_room(organization_id=domain_event.organization_id, user_id=target),
         )
         return
     realtime_event = to_realtime_event(domain_event)

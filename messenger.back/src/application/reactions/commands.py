@@ -8,6 +8,7 @@ from ddf.application.uow import UnitOfWork
 from src.application.auth import AuthUser
 from src.application.conversations.commands import require_active_membership
 from src.application.conversations.repositories import ConversationRepository, MembershipRepository
+from src.application.conversations.visibility import ensure_can_send
 from src.application.messaging.exceptions import MessageNotFoundError
 from src.application.messaging.repositories import ConversationEventStore, MessageRepository
 from src.application.reactions.dtos import AddReactionDTO, ReactionDTO, ReactionSummaryDTO
@@ -52,16 +53,23 @@ async def add_reaction(
     outbox_store: OutboxStore,
     uow: UnitOfWork,
 ) -> ReactionDTO:
-    conversation, _ = await require_active_membership(
+    conversation, membership = await require_active_membership(
         conversation_id=conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
+        with_lock=True,
     )
     emoji = _normalize_emoji(command.emoji)
 
+    await ensure_can_send(conversation, membership_repository)
     message = await message_repository.read(command.message_id)
-    if message is None or message.conversation_id != conversation_id or message.is_tombstone:
+    if (
+        message is None
+        or message.created_seq < membership.history_from_seq
+        or message.conversation_id != conversation_id
+        or message.is_tombstone
+    ):
         raise MessageNotFoundError("Message not found.")
 
     existing = await reaction_repository.get(
@@ -130,7 +138,7 @@ async def remove_reaction(
     outbox_store: OutboxStore,
     uow: UnitOfWork,
 ) -> None:
-    conversation, _ = await require_active_membership(
+    conversation, membership = await require_active_membership(
         conversation_id=conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
@@ -139,7 +147,11 @@ async def remove_reaction(
     normalized = _normalize_emoji(emoji)
 
     message = await message_repository.read(message_id)
-    if message is None or message.conversation_id != conversation_id:
+    if (
+        message is None
+        or message.created_seq < membership.history_from_seq
+        or message.conversation_id != conversation_id
+    ):
         raise MessageNotFoundError("Message not found.")
 
     existing = await reaction_repository.get(
@@ -190,14 +202,18 @@ async def list_reaction_summaries(
     message_repository: MessageRepository,
     reaction_repository: ReactionRepository,
 ) -> list[ReactionSummaryDTO]:
-    await require_active_membership(
+    _, membership = await require_active_membership(
         conversation_id=conversation_id,
         actor=actor,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
     )
     message = await message_repository.read(message_id)
-    if message is None or message.conversation_id != conversation_id:
+    if (
+        message is None
+        or message.created_seq < membership.history_from_seq
+        or message.conversation_id != conversation_id
+    ):
         raise MessageNotFoundError("Message not found.")
 
     items = await reaction_repository.list_for_message(message_id)

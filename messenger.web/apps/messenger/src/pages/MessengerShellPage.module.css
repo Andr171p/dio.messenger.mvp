@@ -5,3 +5,12 @@
   min-height: 0;
   overflow: hidden;
 }
+
+.unavailable {
+  padding: 16px;
+  font-size: 14px;
+  color: var(--dio-text-secondary);
+  background: var(--dio-sidebar);
+  text-align: center;
+  border-top: 1px solid var(--dio-border);
+}

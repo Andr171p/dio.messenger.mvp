@@ -14,12 +14,14 @@ export function PollCard({
   id,
   conversationId,
   userId,
+  readOnly = false,
   question,
   onPreview,
 }: {
   id: string;
   conversationId: string;
   userId?: string;
+  readOnly?: boolean;
   question: string;
   onPreview: (assetId: string, file: { filename: string; contentType: string }) => void;
 }) {
@@ -72,7 +74,10 @@ export function PollCard({
     query.error instanceof HttpError && [401, 403, 404].includes(query.error.status);
   const poll = inaccessible ? undefined : (cached?.state ?? query.data);
   const choosing =
-    !!poll && !poll.isClosed && (selection !== undefined || !poll.myOptionIds.length);
+    !readOnly &&
+    !!poll &&
+    !poll.isClosed &&
+    (selection !== undefined || !poll.myOptionIds.length);
   const voters = useQuery({
     queryKey: ["poll-voters", accountKey, id, cached?.eventSeq, showResults],
     enabled:
@@ -128,7 +133,7 @@ export function PollCard({
       </div>
     );
   const canAdd =
-    !poll.isClosed && poll.createdBy === userId && poll.options.length < 10;
+    !readOnly && !poll.isClosed && poll.createdBy === userId && poll.options.length < 10;
   return (
     <section className={styles.card} aria-label="Опрос">
       <h3>{poll.question}</h3>
@@ -247,7 +252,7 @@ export function PollCard({
             Отмена
           </button>
         )}
-        {!choosing && !poll.isClosed && poll.allowsRevoting && (
+        {!readOnly && !choosing && !poll.isClosed && poll.allowsRevoting && (
           <button type="button" onClick={() => setSelection(poll.myOptionIds)}>
             Изменить голос
           </button>
@@ -261,7 +266,7 @@ export function PollCard({
             Голоса ({poll.totalVoters})
           </button>
         )}
-        {!poll.isClosed && userId === poll.createdBy && (
+        {!readOnly && !poll.isClosed && userId === poll.createdBy && (
           <button
             className={styles.secondaryAction}
             type="button"

@@ -16,6 +16,7 @@ from . import (
     search,
     sync,
     threads,
+    visibility,
     ws_tickets,
 )
 
@@ -33,6 +34,7 @@ router.include_router(polls.router)
 router.include_router(scheduled.router)
 router.include_router(search.router)
 router.include_router(sync.router)
+router.include_router(visibility.router)
 router.include_router(ws_tickets.router)
 router.include_router(itsm.router)
 router.include_router(desk.router)

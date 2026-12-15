@@ -38,6 +38,7 @@ export function MessageBubble(props: {
   accountKey: string | null;
   conversationId: string;
   userId?: string;
+  readOnly?: boolean;
   sync: ReturnType<typeof useRuntime>["sync"];
 }) {
   const { message, status, blocks, grouped } = props;
@@ -263,6 +264,7 @@ export function MessageBubble(props: {
               id={message.pollId}
               conversationId={props.conversationId}
               userId={props.userId}
+              readOnly={props.readOnly}
               question={message.content}
               onPreview={(assetId, file) =>
                 props.onPreview({
@@ -309,25 +311,31 @@ export function MessageBubble(props: {
             <Badge tone="neutral">{message.sendError ?? footerStatus}</Badge>
           ) : null}
           {message.reactions
-            ? Object.entries(message.reactions).map(([emoji, users]) => (
-                <button
-                  type="button"
-                  key={emoji}
-                  className={styles.reaction}
-                  title={users.join(", ")}
-                  onClick={() => {
-                    if (!props.db || !props.accountKey || !props.userId) return;
-                    void toggleReaction(props.db, props.accountKey, {
-                      conversationId: props.conversationId,
-                      localId: message.localId,
-                      emoji,
-                      userId: props.userId,
-                    }).then(() => props.sync?.requestFlush());
-                  }}
-                >
-                  {emoji} {users.length}
-                </button>
-              ))
+            ? Object.entries(message.reactions).map(([emoji, users]) => {
+                const mine = !!props.userId && users.includes(props.userId);
+                const disabled = Boolean(props.readOnly && !mine);
+                return (
+                  <button
+                    type="button"
+                    key={emoji}
+                    className={styles.reaction}
+                    title={users.join(", ")}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (disabled || !props.db || !props.accountKey || !props.userId)
+                        return;
+                      void toggleReaction(props.db, props.accountKey, {
+                        conversationId: props.conversationId,
+                        localId: message.localId,
+                        emoji,
+                        userId: props.userId,
+                      }).then(() => props.sync?.requestFlush());
+                    }}
+                  >
+                    {emoji} {users.length}
+                  </button>
+                );
+              })
             : null}
           <span className={styles.meta}>
             <time dateTime={new Date(message.createdAt).toISOString()}>

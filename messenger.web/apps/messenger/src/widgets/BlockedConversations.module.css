@@ -1,0 +1,50 @@
+.section {
+  border-top: 1px solid var(--dio-border);
+  padding-top: 12px;
+}
+
+.toggle,
+.section li {
+  display: flex;
+  align-items: center;
+  gap: var(--dio-space-2);
+  padding: 8px 0;
+}
+
+.toggle {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.toggle > :last-child {
+  margin-left: auto;
+}
+
+.toggle[aria-expanded="true"] > :last-child {
+  transform: rotate(90deg);
+}
+
+.section p,
+.section small {
+  display: block;
+  font-size: 13px;
+  color: var(--dio-text-secondary);
+  line-height: 1.5;
+}
+
+.section ul {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+
+.section li > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
