@@ -3,6 +3,8 @@ import {
   editMessage,
   getInlineMediaPresentation,
   readMessageBlocks,
+  parseComposerContent,
+  toWireBlocks,
   savePendingMediaUpload,
   sendMessage,
   upsertDraft,
@@ -21,6 +23,7 @@ import { PollComposer } from "../polls/PollComposer.js";
 import { useConversationMembers } from "../read/useConversationMembers.js";
 import { AttachmentDialog, type FileDimensions } from "./AttachmentDialog.js";
 import { MentionTicketPicker } from "./MentionTicketPicker.js";
+import { ScheduleButton, type ScheduleRequest } from "./ScheduleDialog.js";
 import { VoiceRecorder } from "./VoiceRecorder.js";
 import { useUiStore } from "../../stores/uiStore.js";
 import { maskSpoilers } from "../../widgets/MessageFormatting.js";
@@ -201,7 +204,36 @@ function ConversationComposer({
     };
   }, [conversationId, sync]);
 
-  const onSend = async (items = attachments): Promise<boolean> => {
+  async function schedule(
+    request: ScheduleRequest,
+    blocks: ContentBlock[],
+    mentionIds: string[] = [],
+  ) {
+    if (!db || !http) throw new Error("Нет подключения");
+    const replyToId =
+      reply?.serverId ??
+      (reply?.localId ? (await db.messages.get(reply.localId))?.serverId : undefined);
+    if (reply && !replyToId) throw new Error("Дождитесь отправки исходного сообщения");
+    await http.request("/v1/conversations/" + conversationId + "/scheduled-messages", {
+      method: "POST",
+      json: {
+        sendAt: request.sendAt,
+        message: {
+          clientMessageId: request.clientMessageId,
+          blocks: toWireBlocks(blocks),
+          threadId,
+          replyToId,
+          quoteText: reply?.quoteText,
+          mentions: mentionIds,
+        },
+      },
+    });
+  }
+
+  const onSend = async (
+    items = attachments,
+    later?: ScheduleRequest,
+  ): Promise<boolean> => {
     if (!db || !accountKey || !session || !hydrated || sendLock.current) return false;
     if (!text.trim() && (!items.length || editingId)) return false;
     if (!attachmentDialogOpen) inputRef.current?.focus({ preventScroll: true });
@@ -209,8 +241,10 @@ function ConversationComposer({
     setSending(true);
     setSendError(null);
     if (!editingId) {
-      setText("");
-      setDraftText("");
+      if (!later) {
+        setText("");
+        setDraftText("");
+      }
       setPickerMode(null);
       if (typingTimer.current) {
         clearTimeout(typingTimer.current);
@@ -237,29 +271,45 @@ function ConversationComposer({
           .match(/@[\p{L}\p{N}_.-]+/gu)
           ?.map((handle) => handle.replace(/[.-]+$/, "")),
       );
-      await sendMessage(db, accountKey, {
-        conversationId,
-        threadId,
-        clearConversationDraft: true,
-        content: text.trim(),
-        authorId: session.userId,
-        extraBlocks: items.map((attachment): ContentBlock => attachment.block),
-        mentions: [
-          ...new Set(
-            Object.entries(mentions)
-              .filter(([token]) => usedMentions.has(token))
-              .map(([, id]) => id),
-          ),
-        ],
-        ...(reply
-          ? {
-              replyToLocalId: reply.localId,
-              replyToId: reply.serverId,
-              replyPreview: reply.preview,
-              quoteText: reply.quoteText,
-            }
-          : {}),
-      });
+      const mentionIds = [
+        ...new Set(
+          Object.entries(mentions)
+            .filter(([token]) => usedMentions.has(token))
+            .map(([, id]) => id),
+        ),
+      ];
+      if (later) {
+        await schedule(
+          later,
+          [
+            ...(text.trim() ? parseComposerContent(text.trim()) : []),
+            ...items.map((item) => item.block),
+          ],
+          mentionIds,
+        );
+        setText("");
+        setDraftText("");
+        await db.drafts
+          .delete(conversationKey(accountKey, conversationId, threadId))
+          .catch(() => undefined);
+      } else
+        await sendMessage(db, accountKey, {
+          conversationId,
+          threadId,
+          clearConversationDraft: true,
+          content: text.trim(),
+          authorId: session.userId,
+          extraBlocks: items.map((attachment): ContentBlock => attachment.block),
+          mentions: mentionIds,
+          ...(reply
+            ? {
+                replyToLocalId: reply.localId,
+                replyToId: reply.serverId,
+                replyPreview: reply.preview,
+                quoteText: reply.quoteText,
+              }
+            : {}),
+        });
       setAttachments([]);
       setMentions({});
       if (
@@ -271,7 +321,7 @@ function ConversationComposer({
       sync?.requestFlush();
       return true;
     } catch {
-      if (!editingId) {
+      if (!editingId && !later) {
         const restore = (current: string) => (current ? text + "\n" + current : text);
         setText(restore);
         setDraftText(restore);
@@ -339,6 +389,29 @@ function ConversationComposer({
     }
     stagedJobs.current.clear();
     closeAttachmentDialog();
+  }
+
+  async function scheduleAttachments(asDocument: boolean, request: ScheduleRequest) {
+    if (!media || policy?.allowAttachments === false) return false;
+    const files: Attachments = [];
+    for (const file of selectedFiles) {
+      const id = stagedJobs.current.get(file);
+      const job = id ? media.getJob(id) : undefined;
+      if (job?.status !== "ready" || !job.assetId) return false;
+      files.push({
+        label: file.name,
+        block: {
+          type: "media",
+          assetId: job.assetId,
+          presentation: asDocument ? "file" : getInlineMediaPresentation(file.type),
+        },
+      });
+    }
+    if (!(await onSend([...attachments, ...files], request))) return false;
+    for (const id of stagedJobs.current.values()) media.dismiss(id);
+    stagedJobs.current.clear();
+    closeAttachmentDialog();
+    return true;
   }
 
   async function onSendAttachments({
@@ -548,6 +621,7 @@ function ConversationComposer({
   const onVoiceRecording = async (
     file: File,
     meta?: { durationMs: number; waveform: number[] },
+    later?: ScheduleRequest,
   ) => {
     if (
       !db ||
@@ -567,6 +641,40 @@ function ConversationComposer({
       size: file.size,
       ...(meta ? { durationMs: meta.durationMs, waveform: meta.waveform } : {}),
     };
+    if (later) {
+      const id = await media.enqueue(file, conversationId, {
+        staged: true,
+        threadId,
+        presentation: "voice",
+        localMeta,
+      });
+      try {
+        const assetId = await new Promise<string>((resolve, reject) => {
+          const check = () => {
+            const job = media.getJob(id);
+            if (job?.status === "ready" && job.assetId) {
+              stop();
+              resolve(job.assetId);
+            }
+            if (!job || job.status === "failed") {
+              stop();
+              reject(new Error("Не удалось загрузить запись"));
+            }
+          };
+          const stop = media.subscribe(check);
+          check();
+        });
+        await schedule(later, [{ type: "media", assetId, presentation: "voice" }]);
+        if (
+          useUiStore.getState().selectedConversationId === conversationId &&
+          useUiStore.getState().selectedThreadId === threadId
+        )
+          clearReply(null);
+      } finally {
+        media.dismiss(id);
+      }
+      return;
+    }
     try {
       await sendMessage(db, accountKey, {
         clientMessageId,
@@ -907,6 +1015,12 @@ function ConversationComposer({
         idleSend={
           text.trim() || attachments.length || editingId ? (
             <div className={styles.sendSlot}>
+              {!editingId && (
+                <ScheduleButton
+                  disabled={disabled}
+                  onSchedule={(request) => onSend(attachments, request)}
+                />
+              )}
               <IconButton
                 label="Отправить"
                 onMouseDown={(event) => event.preventDefault()}
@@ -1187,6 +1301,7 @@ function ConversationComposer({
             setAttachments((items) => items.filter((item) => item !== attachment))
           }
           onCancel={cancelAttachmentDialog}
+          onSchedule={scheduleAttachments}
           onSend={onSendAttachments}
         />
       ) : null}

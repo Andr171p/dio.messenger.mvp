@@ -79,6 +79,30 @@ async def create_group_conversation(
     policy_repository: ConversationPolicyRepository | None = None,
     uow: UnitOfWork,
 ) -> ConversationDTO:
+    conversation = await stage_group_conversation(
+        dto,
+        actor=actor,
+        conversation_repository=conversation_repository,
+        membership_repository=membership_repository,
+        outbox_store=outbox_store,
+        policy_repository=policy_repository,
+    )
+    await uow.commit()
+    return await conversation_dto(
+        conversation, principal_id=actor.user.id, membership_repository=membership_repository
+    )
+
+
+async def stage_group_conversation(
+    dto: CreateGroupConversationDTO,
+    *,
+    outbox_store: OutboxStore,
+    actor: AuthUser,
+    conversation_repository: ConversationRepository,
+    membership_repository: MembershipRepository,
+    policy_repository: ConversationPolicyRepository | None,
+) -> Conversation:
+    """Stage a group, its members, invitations and policy in the caller's transaction."""
     if actor.user.is_customer:
         raise PermissionDeniedError("Customers cannot create group conversations.")
 
@@ -137,10 +161,7 @@ async def create_group_conversation(
             policy.allow_external_members = True
         await policy_repository.upsert(policy)
 
-    await uow.commit()
-    return await conversation_dto(
-        conversation, principal_id=actor.user.id, membership_repository=membership_repository
-    )
+    return conversation
 
 
 async def create_direct_conversation(

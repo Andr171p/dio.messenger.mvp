@@ -813,6 +813,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scheduled-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Все ожидающие и неотправленные сообщения автора */
+        get: operations["list_my_schedule_v1_scheduled_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{conversation_id}/scheduled-messages/{scheduled_id}": {
         parameters: {
             query?: never;
@@ -823,8 +840,43 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Отменить отложенное сообщение */
+        /** Cancel Scheduled Message */
         delete: operations["cancel_scheduled_message_v1_conversations__conversation_id__scheduled_messages__scheduled_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduled-messages/{scheduled_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Отменить отложенное сообщение */
+        delete: operations["cancel_my_message_v1_scheduled_messages__scheduled_id__delete"];
+        options?: never;
+        head?: never;
+        /** Изменить отложенное сообщение */
+        patch: operations["update_scheduled_message_v1_scheduled_messages__scheduled_id__patch"];
+        trace?: never;
+    };
+    "/v1/scheduled-messages/{scheduled_id}/send-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Отправить сейчас */
+        post: operations["send_now_v1_scheduled_messages__scheduled_id__send_now_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1019,6 +1071,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/resources/tickets/{ticket_id}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Найти доступный чат заявки */
+        get: operations["ticket_conversation_v1_resources_tickets__ticket_id__conversation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{conversation_id}/share-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Поделиться заявкой из DIO Desk */
+        post: operations["share_ticket_v1_conversations__conversation_id__share_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/link-preview": {
         parameters: {
             query?: never;
@@ -1064,6 +1150,23 @@ export interface paths {
         put?: never;
         /** Идемпотентный incident room для P1-заявки (priority must be P1 if set) */
         post: operations["provision_p1_context_conversation_v1_service_incidents_p1_provision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service/conversations/from-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Создать или открыть внутренний чат заявки */
+        post: operations["create_ticket_conversation_v1_service_conversations_from_resource_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2268,6 +2371,12 @@ export interface components {
             sendAt: string;
             /** Status */
             status: string;
+            /** Revision */
+            revision: number;
+            /** Errorcode */
+            errorCode?: string | null;
+            /** Messageid */
+            messageId?: string | null;
             /**
              * Clientmessageid
              * Format: uuid
@@ -2337,6 +2446,16 @@ export interface components {
             forwardedFrom?: components["schemas"]["ForwardedFromRefDTO"] | null;
             /** Threadid */
             threadId?: string | null;
+        };
+        /** ShareTicketDTO */
+        ShareTicketDTO: {
+            /**
+             * Clientmessageid
+             * Format: uuid
+             */
+            clientMessageId: string;
+            /** Blocks */
+            blocks: (components["schemas"]["TextBlock"] | components["schemas"]["ResourceBlock"])[];
         };
         /** SnapshotConversationDTO */
         SnapshotConversationDTO: {
@@ -2443,6 +2562,17 @@ export interface components {
             /** Eventseq */
             eventSeq: number;
         };
+        /** TicketConversationDTO */
+        TicketConversationDTO: {
+            /** Conversationid */
+            conversationId: string | null;
+        };
+        /** TicketConversationRequestDTO */
+        TicketConversationRequestDTO: {
+            resource: components["schemas"]["ResourceReference"];
+            /** Participantids */
+            participantIds?: string[];
+        };
         /** TicketSuggestionDTO */
         TicketSuggestionDTO: {
             /**
@@ -2508,6 +2638,17 @@ export interface components {
             title: string;
             /** Description */
             description?: string | null;
+        };
+        /** UpdateScheduledMessageDTO */
+        UpdateScheduledMessageDTO: {
+            /** Revision */
+            revision: number;
+            /**
+             * Sendat
+             * Format: date-time
+             */
+            sendAt: string;
+            message: components["schemas"]["SendMessageDTO"];
         };
         /** UploadResponseDTO */
         UploadResponseDTO: {
@@ -4415,12 +4556,135 @@ export interface operations {
             };
         };
     };
+    list_my_schedule_v1_scheduled_messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"][];
+                };
+            };
+        };
+    };
     cancel_scheduled_message_v1_conversations__conversation_id__scheduled_messages__scheduled_id__delete: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+            };
+            header?: never;
+            path: {
+                conversation_id: string;
+                scheduled_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_my_message_v1_scheduled_messages__scheduled_id__delete: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                scheduled_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scheduled_message_v1_scheduled_messages__scheduled_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                conversation_id: string;
+                scheduled_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateScheduledMessageDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledMessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_now_v1_scheduled_messages__scheduled_id__send_now_post: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
                 scheduled_id: string;
             };
             cookie?: never;
@@ -4860,6 +5124,72 @@ export interface operations {
             };
         };
     };
+    ticket_conversation_v1_resources_tickets__ticket_id__conversation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketConversationDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    share_ticket_v1_conversations__conversation_id__share_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareTicketDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_link_preview_v1_link_preview_get: {
         parameters: {
             query: {
@@ -4935,6 +5265,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProvisionContextConversationDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionContextConversationResultDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_ticket_conversation_v1_service_conversations_from_resource_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Desk-User-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketConversationRequestDTO"];
             };
         };
         responses: {

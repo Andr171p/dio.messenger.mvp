@@ -1,4 +1,5 @@
 import type { Conversation } from "@dio/messenger-core";
+import { ScheduledListButton } from "../features/composer/ScheduleDialog.js";
 import { Avatar, Badge, Icon, IconButton } from "@dio/messenger-ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -209,7 +210,7 @@ export function ChatHeader() {
   const peer = peerId ? profiles.get(peerId) : undefined;
   const title =
     conversation?.kind === "direct" && peer ? userLabel(peer) : chatTitle(conversation);
-  const photo = photoUrl(peer?.avatarUrl ?? conversation?.avatarUrl);
+  const photo = photoUrl(peer ? peer.avatarUrl : conversation?.avatarUrl);
   async function leaveGroup() {
     if (!http || !conversationId || !session || removing) return;
     if (role === "owner" && (members.data?.length ?? 0) > 1) {
@@ -286,6 +287,7 @@ export function ChatHeader() {
           </button>
         </div>
         <div className={styles.actions}>
+          <ScheduledListButton key={conversationId} conversationId={conversationId} />
           {canManage ? (
             <IconButton
               label="Настройки беседы"

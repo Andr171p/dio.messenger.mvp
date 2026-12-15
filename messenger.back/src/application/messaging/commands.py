@@ -144,6 +144,7 @@ async def send_message(
     uow: UnitOfWork,
     audit_repository: AuditRepository,
     thread_repository: ThreadRepository | None = None,
+    commit: bool = True,
 ) -> MessageDTO:
     conversation, membership = await require_active_membership(
         conversation_id=conversation_id,
@@ -223,6 +224,7 @@ async def send_message(
         outbox_store=outbox_store,
         uow=uow,
         audit_repository=audit_repository,
+        commit=commit,
     )
 
 
@@ -240,6 +242,7 @@ async def _commit_new_message(
     outbox_store: OutboxStore,
     uow: UnitOfWork,
     audit_repository: AuditRepository,
+    commit: bool,
 ) -> MessageDTO:
     seq = await conversation_repository.allocate_event_seq(conversation.id)
     message = create_message(
@@ -284,8 +287,12 @@ async def _commit_new_message(
                 },
             )
         await save_events_to_outbox(outbox_store, message)
-        await uow.commit()
+        if commit:
+            await uow.commit()
     except UniqueConstraintViolationError as exc:
+        if not commit:
+            # The outer transaction owns the scheduled row lock and savepoint.
+            raise
         await uow.rollback()
         existing = await message_repository.get_by_client_message_id(
             conversation_id=conversation.id,

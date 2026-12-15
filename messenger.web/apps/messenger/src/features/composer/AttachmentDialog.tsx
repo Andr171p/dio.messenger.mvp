@@ -5,6 +5,7 @@ import {
 } from "@dio/messenger-core";
 import { Button, Icon, IconButton } from "@dio/messenger-ui";
 import { useEffect, useId, useRef, useState } from "react";
+import { ScheduleButton, type ScheduleRequest } from "./ScheduleDialog.js";
 import styles from "./AttachmentDialog.module.css";
 
 type Attachment = NonNullable<Draft["attachments"]>[number];
@@ -23,6 +24,7 @@ export function AttachmentDialog({
   onRemoveSaved,
   onCancel,
   onSend,
+  onSchedule,
 }: {
   media: MediaUploadManager;
   files: File[];
@@ -35,6 +37,7 @@ export function AttachmentDialog({
   onRemoveFile: (file: File) => void;
   onRemoveSaved: (attachment: Attachment) => void;
   onCancel: () => void;
+  onSchedule: (asDocument: boolean, request: ScheduleRequest) => Promise<boolean>;
   onSend: (options: {
     asDocument: boolean;
     dimensions: ReadonlyMap<File, FileDimensions>;
@@ -49,6 +52,7 @@ export function AttachmentDialog({
   const [error, setError] = useState<string>();
   const [blockedError, setBlockedError] = useState<string>();
   const sendLock = useRef(false);
+  const [ready, setReady] = useState(false);
   const titleId = useId();
   const captionId = useId();
   const visualFiles = files.filter((file) => getInlineMediaPresentation(file.type));
@@ -92,6 +96,11 @@ export function AttachmentDialog({
           break;
         }
       }
+      setReady(
+        files.every(
+          (file) => media.getJob(stagedUploadIds.get(file) ?? "")?.status === "ready",
+        ),
+      );
       setBlockedError(nextBlocked);
     };
     checkStaged();
@@ -117,11 +126,7 @@ export function AttachmentDialog({
 
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (
-      sendLock.current ||
-      blockedError ||
-      (!files.length && !saved.length)
-    ) {
+    if (sendLock.current || blockedError || (!files.length && !saved.length)) {
       return;
     }
     sendLock.current = true;
@@ -163,12 +168,7 @@ export function AttachmentDialog({
         />
         <header className={styles.header}>
           <h2 id={titleId}>{title}</h2>
-          <IconButton
-            icon="close"
-            label="Закрыть"
-            size="sm"
-            onClick={cancel}
-          />
+          <IconButton icon="close" label="Закрыть" size="sm" onClick={cancel} />
         </header>
         {preview ? (
           <div className={styles.preview}>
@@ -296,6 +296,10 @@ export function AttachmentDialog({
           <Button variant="secondary" onClick={cancel}>
             Отмена
           </Button>
+          <ScheduleButton
+            disabled={!ready || !!blockedError || !(files.length || saved.length)}
+            onSchedule={(request) => onSchedule(asDocument, request)}
+          />
           <Button
             type="submit"
             disabled={!!blockedError || !(files.length || saved.length)}

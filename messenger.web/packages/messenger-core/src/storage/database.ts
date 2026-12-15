@@ -1,3 +1,4 @@
+import type { ScheduledMessage } from "../commands/scheduled.js";
 import Dexie, { type Table } from "dexie";
 import type { LocalPoll } from "../models/poll.js";
 import type {
@@ -14,6 +15,7 @@ import type {
 export const DB_NAME_PREFIX = "dio-messenger";
 
 export class MessengerDatabase extends Dexie {
+  scheduled!: Table<ScheduledMessage, string>;
   messages!: Table<LocalMessage, string>;
   conversations!: Table<Conversation, string>;
   drafts!: Table<Draft, string>;
@@ -41,6 +43,9 @@ export class MessengerDatabase extends Dexie {
     });
     this.version(4).stores({
       mediaUploads: "&id, accountKey, [accountKey+clientMessageId]",
+    });
+    this.version(5).stores({
+      scheduled: "&id, conversationId",
     });
   }
 }

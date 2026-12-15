@@ -1,0 +1,83 @@
+.dialog {
+  width: min(456px, calc(100% - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border: 1px solid var(--dio-border);
+  border-radius: var(--dio-radius-xl);
+  background: var(--dio-sidebar);
+  color: var(--dio-text);
+  padding: 18px;
+  box-shadow: 0 18px 52px rgb(10 16 24 / 26%);
+}
+
+.dialog[open] {
+  display: grid;
+  gap: 14px;
+}
+.dialog::backdrop {
+  background: var(--dio-overlay);
+}
+.heading,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.heading {
+  justify-content: space-between;
+}
+.dialog label,
+.dialog time {
+  font-size: 13px;
+  color: var(--dio-text-secondary);
+}
+.dialog input,
+.dialog textarea {
+  display: block;
+  font: inherit;
+  font-size: 16px;
+  color: var(--dio-text);
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 12px;
+  margin-top: 6px;
+  border: 1px solid var(--dio-border);
+  background: transparent;
+}
+.dialog textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+.dialog article {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--dio-border);
+}
+.dialog p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.count {
+  position: relative;
+  display: flex;
+}
+.count span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  pointer-events: none;
+  top: -3px;
+  right: -3px;
+  min-width: 18px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 999px;
+  background: var(--dio-action);
+  color: var(--dio-on-action);
+  padding-inline: 3px;
+}
