@@ -1,7 +1,10 @@
 """Scan / validate uploaded media assets (invoked from infra worker)."""
 
+import asyncio
+import logging
 import os
 import tempfile
+from contextlib import suppress
 from uuid import uuid4
 
 from ddf.infra.s3 import S3Client
@@ -83,6 +86,81 @@ async def _build_audio_meta(
         os.unlink(path)
 
 
+async def _build_video_preview(
+    original: MediaObject,
+    storage: S3Client,
+    settings: MediaConfig,
+) -> MediaObject:
+    """Keep the original MOV intact and provide a browser-compatible copy."""
+    path = await _download_to_tempfile(storage, key=original.key, suffix=".mov")
+    output = path + ".mp4"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            settings.ffmpeg_path or "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "mov",
+            "-threads",
+            "2",
+            "-i",
+            path,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-map_metadata",
+            "-1",
+            "-vf",
+            "scale=w='min(1280,iw)':h='min(1280,ih)'"
+            ":force_original_aspect_ratio=decrease:force_divisible_by=2",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "2",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            "-fs",
+            str(settings.max_upload_bytes),
+            output,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            async with asyncio.timeout(45):
+                await proc.wait()
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        size = await asyncio.to_thread(os.path.getsize, output)
+        if proc.returncode or not 0 < size < settings.max_upload_bytes:
+            raise RuntimeError("Video preview unavailable or too large.")
+        key = f"{original.key}.preview.mp4"
+        with await asyncio.to_thread(open, output, "rb") as handle:
+            await storage.upload(handle, key, "video/mp4")
+        return MediaObject(
+            id=uuid4(),
+            asset_id=original.asset_id,
+            role=MediaObjectRole.PREVIEW,
+            key=key,
+            content_type="video/mp4",
+            size=size,
+        )
+    finally:
+        os.unlink(path)
+        with suppress(FileNotFoundError):
+            os.unlink(output)
+
+
 async def process_uploaded_asset(
     asset: MediaAsset,
     *,
@@ -145,6 +223,13 @@ async def process_uploaded_asset(
                 size=0,
             )
         )
+    elif effective_type == "video/quicktime" and not asset.object_for(MediaObjectRole.PREVIEW):
+        try:
+            objects.append(await _build_video_preview(original, storage, settings))
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Failed to create video preview for %s", asset.id, exc_info=True
+            )
     asset.objects = objects
 
     if effective_type.startswith("audio/"):

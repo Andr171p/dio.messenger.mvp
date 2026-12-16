@@ -4042,7 +4042,9 @@ export interface operations {
     };
     get_media_content_v1_media__asset_id__content_get: {
         parameters: {
-            query?: never;
+            query?: {
+                role?: "original" | "preview";
+            };
             header?: never;
             path: {
                 asset_id: string;

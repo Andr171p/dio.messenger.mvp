@@ -126,6 +126,29 @@ test.beforeEach(async ({ context }) => {
   });
 });
 
+test("новогодний колпак появляется и исчезает по местной дате", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.setFixedTime(new Date(2026, 11, 9, 23, 59));
+  await page.goto("/");
+  const rail = page.getByRole("navigation", { name: "Навигация DIO Chat" });
+  const logo = rail.locator('img[src="/brand/dios-mark.png"]');
+  const hat = rail.getByTestId("holiday-hat");
+  await expect(logo).toBeVisible();
+  await expect(hat).toHaveCount(0);
+
+  for (const date of [new Date(2026, 11, 10), new Date(2027, 0, 8, 23, 59)]) {
+    await page.clock.setFixedTime(date);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(hat).toBeVisible();
+    await expect(logo).toBeVisible();
+  }
+
+  await page.clock.setFixedTime(new Date(2027, 0, 9));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(hat).toHaveCount(0);
+  await expect(logo).toBeVisible();
+});
+
 test("сохраняет черновик и восстанавливает контекстную панель", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 840 });
   await page.goto("/");
@@ -220,6 +243,41 @@ test("поиск в шапке ограничен открытой беседо�
   ).toBeVisible();
 });
 
+test("на узком экране доступны реакции 👎 и 😂", async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 740 });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const message = page.getByText("Уже есть заявка.", { exact: true });
+  const reactions = page.getByRole("toolbar", { name: "Реакции" });
+  for (const emoji of ["👎", "😂"]) {
+    await message.click({ button: "right" });
+    await expect(reactions.getByRole("button")).toHaveCount(8);
+    await reactions.getByRole("button", { name: emoji, exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: `${emoji} 1`, exact: true }),
+    ).toBeVisible();
+  }
+});
+
+test("на телефоне ответ сохраняет ширину поля и фокус ввода", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const input = page.getByRole("textbox", { name: "Текст сообщения" });
+  await expect(input).toBeEnabled();
+  await page.getByText("Уже есть заявка.", { exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Ответить" }).click();
+  await expect(input).toBeFocused();
+  await page.keyboard.insertText("Проверяем длинную строку");
+  await expect(
+    page.getByRole("button", { name: "Отправить", exact: true }),
+  ).toBeVisible();
+  expect((await input.boundingBox())!.width).toBeGreaterThan(280);
+  await page.getByRole("button", { name: "Отменить ответ" }).click();
+  await expect(input).toHaveValue("Проверяем длинную строку");
+  await expect(input).toBeFocused();
+});
+
 test("отправляет выделенный фрагмент как метаданные ответа", async ({ page }) => {
   await page.route(`**/v1/conversations/${chatId}/messages*`, async (route) => {
     if (route.request().method() === "GET") return route.fallback();
@@ -247,7 +305,8 @@ test("отправляет выделенный фрагмент как мета
   });
   await original.dispatchEvent("contextmenu", { bubbles: true });
   await page.getByRole("menuitem", { name: "Цитировать фрагмент" }).click();
-  await page.getByRole("textbox", { name: "Текст сообщения" }).fill("Подтверждаю");
+  await expect(page.getByRole("textbox", { name: "Текст сообщения" })).toBeFocused();
+  await page.keyboard.insertText("Подтверждаю");
   const sent = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
@@ -340,6 +399,83 @@ test("мгновенно закрывает диалог вложений и з�
   await expect(page.getByRole("button", { name: /vpn\.txt/ })).toBeVisible();
 });
 
+test("позволяет выбрать время отправки музыки во время загрузки", async ({ page }) => {
+  const assetId = crypto.randomUUID();
+  let finishUpload!: () => void;
+  const uploaded = new Promise<void>((resolve) => {
+    finishUpload = resolve;
+  });
+  await page.route("**/v1/media/uploads", (route) =>
+    route.fulfill({
+      json: {
+        uploadId: assetId,
+        asset: { id: assetId },
+        uploadUrl: new URL("/test-music-upload", page.url()).href,
+      },
+    }),
+  );
+  await page.route("**/test-music-upload", (route) => route.fulfill({ status: 204 }));
+  await page.route(`**/v1/media/uploads/${assetId}/complete`, async (route) => {
+    await uploaded;
+    await route.fulfill({ json: { id: assetId, status: "ready" } });
+  });
+  const url = `**/v1/conversations/${chatId}/scheduled-messages`;
+  await page.route(url, (route) => route.fulfill({ status: 201, json: {} }));
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  await expect(page.getByRole("textbox", { name: "Текст сообщения" })).toBeEnabled();
+  await page.locator("input[type=file]").setInputFiles({
+    name: "music.mp3",
+    mimeType: "audio/mpeg",
+    buffer: Buffer.from("ID3"),
+  });
+  const attachments = page.getByRole("dialog", { name: "Отправить вложения" });
+  await attachments.getByRole("button", { name: "Отправить позже" }).click();
+  const dialog = page.getByRole("dialog", { name: "Отложенные сообщения" });
+  await dialog.getByRole("button", { name: "Завтра в 09:00" }).click();
+  const save = dialog.getByRole("button", { name: "Запланировать" });
+  await expect(save).toBeDisabled();
+  finishUpload();
+  const request = page.waitForRequest(url);
+  await save.click();
+  expect((await request).postDataJSON().message.blocks).toEqual([
+    { type: "media", assetId },
+  ]);
+  await expect(attachments).toBeHidden();
+});
+
+test("вставляет видео и аудио в одно сообщение, сохраняя подпись", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const editor = page.getByRole("textbox", { name: "Текст сообщения" });
+  await editor.fill("Материалы");
+  const paste = (node: HTMLElement | SVGElement, types: string[]) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "текст из буфера");
+    for (const type of types) {
+      clipboardData.items.add(new File(["data"], type.replace("/", "."), { type }));
+    }
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    // Firefox does not expose files from ClipboardEventInit on synthetic paste.
+    Object.defineProperty(event, "clipboardData", { value: clipboardData });
+    return node.dispatchEvent(event);
+  };
+  expect(await editor.evaluate(paste, [])).toBe(true);
+  expect(await editor.evaluate(paste, ["video/mp4"])).toBe(false);
+  const dialog = page.getByRole("dialog", { name: "Отправить видео" });
+  const caption = dialog.getByRole("textbox", { name: "Подпись" });
+  await expect(caption).toBeFocused();
+  expect(await caption.evaluate(paste, ["audio/mpeg", "audio/ogg"])).toBe(false);
+  const files = page.getByRole("dialog", { name: "Отправить вложения" });
+  for (const name of ["video.mp4", "audio.mpeg", "audio.ogg"])
+    await expect(files.getByText(name, { exact: true })).toBeVisible();
+  await expect(files.getByRole("textbox", { name: "Подпись" })).toHaveValue(
+    "Материалы",
+  );
+  await files.getByRole("button", { name: "Отмена" }).click();
+  await expect(editor).toHaveValue("Материалы");
+});
+
 test("просматривает фото и переносит черновик в подпись к файлу", async ({ page }) => {
   const assetId = "12345678-3456-4000-8000-123456789012";
   const filename = "dios-mark.png";
@@ -405,7 +541,15 @@ test("просматривает фото и переносит черновик
   await expect(editor).toBeFocused();
 
   await editor.fill("Логотип для документации");
-  await page.locator("input[type=file]").setInputFiles(transparentPng);
+  await editor.evaluate(async (node, name) => {
+    const blob = await (await fetch("/brand/dios-mark.png")).blob();
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], name, { type: blob.type }));
+    clipboardData.setData("text/plain", "https://example.com/logo.png");
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: clipboardData });
+    node.dispatchEvent(event);
+  }, filename);
   await expect(caption).toHaveValue("Логотип для документации");
   await dialog.getByRole("checkbox", { name: "Отправить как файл" }).check();
   await expect(dialog.getByText(filename, { exact: true })).toBeVisible();
@@ -667,11 +811,8 @@ test("владелец сохраняет правила и открывает �
   await expect(attachmentTypes.getByRole("button")).toHaveText(["Опрос"]);
 });
 
-test("проверяет доступ и запрашивает новую ссылку при каждом открытии файла", async ({
-  context,
-  page,
-}) => {
-  let grants = 0;
+test("проверяет доступ при каждом скачивании файла", async ({ page }) => {
+  let downloads = 0;
   const assetId = "12345678-3456-4000-8000-123456789012";
   await page.route(`**/v1/conversations/${chatId}/snapshot?*`, (route) =>
     route.fulfill({
@@ -694,30 +835,23 @@ test("проверяет доступ и запрашивает новую сс�
       },
     }),
   );
-  await page.route(`**/v1/media/${assetId}/access`, (route) => {
-    grants += 1;
-    return grants === 1
-      ? route.fulfill({
-          json: {
-            url: "https://files.example.invalid/vpn.pdf",
-            expiresAt: new Date(Date.now() + 60_000).toISOString(),
-          },
-        })
+  await page.route(`**/v1/media/${assetId}/content`, (route) => {
+    downloads += 1;
+    return downloads === 1
+      ? route.fulfill({ contentType: "application/pdf", body: "%PDF-1.7" })
       : route.fulfill({ status: 403 });
   });
-  await context.route("https://files.example.invalid/vpn.pdf", (route) =>
-    route.fulfill({ status: 200, body: "fixture" }),
-  );
   await page.goto("/");
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
   const file = page.getByRole("button", { name: /vpn.pdf/ });
+  const download = page.waitForEvent("download");
   await file.click();
-  await expect.poll(() => grants).toBe(1);
+  expect((await download).suggestedFilename()).toBe("vpn.pdf");
   await file.click();
   await expect(
     page.getByRole("alert").filter({ hasText: "Нет доступа к файлу" }),
   ).toBeVisible();
-  expect(grants).toBe(2);
+  expect(downloads).toBe(2);
 });
 
 test("открывает меню редактора наведением и сохраняет форматирование", async ({
@@ -1142,6 +1276,135 @@ test("оставляет фокус в редакторе после отпра�
   );
 });
 
+test("изображение остаётся внутри опроса при выборе и в результатах", async ({
+  page,
+}) => {
+  const assetId = crypto.randomUUID();
+  const pollId = crypto.randomUUID();
+  await page.route(`**/v1/conversations/${chatId}/snapshot?*`, (route) =>
+    route.fulfill({
+      json: {
+        conversation: chat,
+        membership: { historyFromSeq: 1 },
+        messages: [{ ...source, content: { ...source.content, poll: { pollId } } }],
+        snapshotEventSeq: 81,
+      },
+    }),
+  );
+  await page.route(`**/polls/${pollId}`, (route) =>
+    route.fulfill({
+      json: {
+        id: pollId,
+        conversationId: chatId,
+        createdBy: chatId,
+        question: "Оставляем?",
+        allowsMultiple: true,
+        allowsRevoting: true,
+        showVoters: false,
+        isClosed: false,
+        totalVoters: 1,
+        options: [
+          { id: "yes", label: "Да", voteCount: 1, assetId },
+          { id: "no", label: "Нет", voteCount: 0 },
+        ],
+        myOptionIds: ["yes"],
+        eventSeq: 81,
+      },
+    }),
+  );
+  await page.route(`**/v1/media/${assetId}`, (route) =>
+    route.fulfill({
+      json: {
+        id: assetId,
+        filename: "poll.png",
+        contentType: "image/png",
+        status: "ready",
+        meta: { type: "image", width: 1024, height: 1024 },
+      },
+    }),
+  );
+  await page.route(`**/v1/media/${assetId}/access`, (route) =>
+    route.fulfill({ json: { url: new URL("/brand/dios-mark.png", page.url()).href } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const poll = page.getByRole("region", { name: "Опрос" });
+  const image = poll.getByRole("img");
+  await expect(image).toHaveAttribute("width", "1024");
+  const checkBounds = async () => {
+    const card = (await poll.boundingBox())!;
+    const photo = (await image.boundingBox())!;
+    expect(photo.width).toBeGreaterThan(100);
+    expect(photo.x + photo.width).toBeLessThanOrEqual(card.x + card.width + 1);
+  };
+  await checkBounds();
+  await poll.getByRole("button", { name: "Изменить голос" }).click();
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(poll.getByRole("checkbox", { name: "Да" })).toBeChecked();
+  await checkBounds();
+});
+
+test("для MOV запрашивает превью и скачивает оригинал с именем", async ({
+  page,
+  browserName,
+}) => {
+  const assetId = crypto.randomUUID();
+  const filename = "Съёмка 01.MOV";
+  await page.route(`**/v1/conversations/${chatId}/snapshot?*`, (route) =>
+    route.fulfill({
+      json: {
+        conversation: chat,
+        membership: { historyFromSeq: 1 },
+        messages: [{ ...source, content: { blocks: [{ type: "media", assetId }] } }],
+        snapshotEventSeq: 81,
+      },
+    }),
+  );
+  const media = `**/v1/media/${assetId}`;
+  await page.route(media, (route) =>
+    route.fulfill({
+      json: { id: assetId, filename, contentType: "video/quicktime", status: "ready" },
+    }),
+  );
+  await page.route(media + "/access", (route) =>
+    route.fulfill({ json: { url: "http://localhost:9010/preview.mp4" } }),
+  );
+  await page.route(media + "/content?role=preview", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.route(media + "/content", (route) =>
+    route.fulfill({ contentType: "video/quicktime", body: "original" }),
+  );
+  const access = page.waitForRequest(media + "/access");
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  await page.getByRole("button", { name: filename }).click();
+  expect((await access).postDataJSON()).toEqual({ role: "preview" });
+  const viewer = page.getByRole("dialog", { name: "Предпросмотр " + filename });
+  await expect(viewer.getByText("Предпросмотр недоступен")).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => {
+      if (
+        event.target instanceof HTMLAnchorElement &&
+        event.target.href.startsWith("blob:")
+      ) {
+        document.body.dataset.requestedDownloadName = event.target.download;
+      }
+    });
+  });
+  const download = page.waitForEvent("download");
+  await viewer.getByRole("button", { name: "Скачать файл" }).click();
+  const suggested = (await download).suggestedFilename();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-requested-download-name",
+    filename,
+  );
+  // WebKit may sanitize the space in the suggested name of a blob download.
+  expect(
+    browserName === "webkit" ? [filename, filename.replace(" ", "_")] : [filename],
+  ).toContain(suggested);
+});
+
 test("открывает изображение внутри чата и возвращает фокус к вложению", async ({
   page,
 }) => {
@@ -1288,7 +1551,18 @@ test("сохраняет размеры и положение ленты при 
   hold = true;
   const request = page.waitForRequest("**/v1/sync/manifest");
   try {
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.evaluate(() => {
+      // A synthetic focus event does not restore visibility in a headless browser.
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "visible",
+      });
+      try {
+        window.dispatchEvent(new Event("focus"));
+      } finally {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    });
     await request;
     await expect(page.getByText("Подключение…", { exact: true })).toBeHidden();
     expect(await readPosition()).toEqual(before);
@@ -1357,7 +1631,9 @@ test("из участника группы открывается профиль
   let directCreated = false;
   await page.route("**/conversations/direct", (route) => {
     directCreated = true;
-    return route.fulfill({ json: { id: resourceId, type: "direct", peerId: sourceId } });
+    return route.fulfill({
+      json: { id: resourceId, type: "direct", peerId: sourceId },
+    });
   });
   await page.route("**/v1/sync/manifest", (route) =>
     route.fulfill({
@@ -1365,9 +1641,7 @@ test("из участника группы открывается профиль
         conversations: [
           { conversationId: chatId, lastEventSeq: 81 },
           { conversationId: otherChatId, lastEventSeq: 0 },
-          ...(directCreated
-            ? [{ conversationId: resourceId, lastEventSeq: 0 }]
-            : []),
+          ...(directCreated ? [{ conversationId: resourceId, lastEventSeq: 0 }] : []),
         ],
       },
     }),
@@ -1403,6 +1677,26 @@ test("из участника группы открывается профиль
   await expect(
     page.locator('li button[aria-current="true"]').filter({ hasText: "Анна Смирнова" }),
   ).toBeVisible();
+});
+
+test("на телефоне темы открываются из шапки, а стрелка возвращает к чатам", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 750 });
+  await page.route("**/threads", (route) =>
+    route.fulfill({ json: [{ id: resourceId, title: "Поставка" }] }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const topics = page.getByRole("button", { name: "Темы группы" });
+  await topics.click();
+  const list = page.getByRole("navigation", { name: "Темы группы" });
+  await list.getByRole("button", { name: "Поставка", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Поставка" })).toBeVisible();
+  await expect(topics).toBeVisible();
+  await page.getByRole("button", { name: "Назад к списку" }).click();
+  await expect(list).toBeHidden();
+  await expect(page.getByRole("button", { name: /Дежурная смена/ })).toBeVisible();
 });
 
 test("тема сохраняет собственную историю и черновик, отправка передаёт threadId", async ({
@@ -1534,16 +1828,17 @@ test("показывает контрагента в своём профиле �
     full_name: "Павел Орлов",
     username: "pavel",
     counterparty_id: resourceId,
-    avatar_url: "https://example.com/avatar.jpg",
+    avatar_url: "/brand/dios-mark.png",
   };
   let removed = false;
-  await page.route("**/api/v1/users/me", (route) => route.fulfill({ json: user }));
+  const profile = () => ({ ...user, avatar_url: removed ? null : user.avatar_url });
+  await page.route("**/api/v1/users/me", (route) => route.fulfill({ json: profile() }));
   await page.route("**/api/v1/counterparties/" + resourceId, (route) =>
     route.fulfill({ json: { name: "Команда DIO" } }),
   );
   await page.route("**/api/v1/users/me/avatar", (route) => {
     removed = route.request().method() === "DELETE";
-    return route.fulfill({ json: { ...user, avatar_url: null } });
+    return route.fulfill({ json: profile() });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Мой профиль", exact: true }).click();

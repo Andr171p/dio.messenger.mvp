@@ -21,6 +21,18 @@ _MAGIC: list[tuple[bytes, str]] = [
 
 _CHUNK_HEADER_BYTES = 12
 _MAX_FTYP_OFFSET = 8
+_FTYP_CONTENT_TYPES = {
+    b"M4A ": "audio/mp4",
+    b"M4B ": "audio/mp4",
+    b"M4P ": "audio/mp4",
+    b"qt  ": "video/quicktime",
+    b"mp41": "video/mp4",
+    b"mp42": "video/mp4",
+    b"isom": "video/mp4",
+    b"iso2": "video/mp4",
+    b"avc1": "video/mp4",
+    b"MSNV": "video/mp4",
+}
 
 _OCTET_STREAM = "application/octet-stream"
 
@@ -45,11 +57,9 @@ def sniff_content_type(header: bytes) -> SniffResult:
     if len(header) >= _CHUNK_HEADER_BYTES:
         offset = header.find(b"ftyp")
         if offset != -1 and offset <= _MAX_FTYP_OFFSET:
-            brand = header[offset + 4 : offset + 8]
-            if brand in {b"M4A ", b"M4B ", b"M4P "}:
-                return SniffResult(detected_content_type="audio/mp4", matched=True)
-            if brand in {b"mp42", b"isom", b"iso2", b"avc1", b"MSNV"}:
-                return SniffResult(detected_content_type="video/mp4", matched=True)
+            container_type = _FTYP_CONTENT_TYPES.get(header[offset + 4 : offset + 8])
+            if container_type:
+                return SniffResult(detected_content_type=container_type, matched=True)
     for prefix, content_type in _MAGIC:
         if header.startswith(prefix):
             return SniffResult(detected_content_type=content_type, matched=True)
@@ -79,6 +89,8 @@ def validate_declared_vs_sniffed(
             return f"Detected content type {sniffed.detected_content_type!r} is not allowed."
         return None
     if declared_content_type in _MP4_FAMILY and sniffed.detected_content_type in _MP4_FAMILY:
+        return None
+    if declared_content_type == "video/webm" and sniffed.detected_content_type == "audio/webm":
         return None
     if declared_content_type != sniffed.detected_content_type:
         return (

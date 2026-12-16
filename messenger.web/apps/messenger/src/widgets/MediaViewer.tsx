@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../app/providers/AuthProvider.js";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { useDirectoryProfiles } from "../features/read/useConversationMembers.js";
+import { downloadMedia } from "./downloadMedia.js";
 import { useMediaSource } from "./useMediaSource.js";
 import styles from "./MediaViewer.module.css";
 
@@ -38,7 +39,12 @@ export function MediaViewer({
   const profiles = useDirectoryProfiles(true);
   const [selected, setSelected] =
     useState<Pick<MediaSelection, "assetId" | "messageId">>(initial);
-  const { metadata, source, sourceError } = useMediaSource(selected.assetId, "all");
+  const {
+    metadata,
+    source,
+    sourceError,
+    contentType: mediaType,
+  } = useMediaSource(selected.assetId, "all");
   const [failedSource, setFailedSource] = useState<string>();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
@@ -49,7 +55,7 @@ export function MediaViewer({
   const filename =
     metadata.data?.filename ?? (isInitial ? initial.filename : "Вложение");
   const canDownload = metadata.data?.status === "ready";
-  const contentType = metadata.data?.contentType ?? initial.contentType;
+  const contentType = mediaType ?? initial.contentType;
   const kind = contentType.startsWith("image/")
     ? "Фото"
     : contentType.startsWith("video/")
@@ -92,23 +98,7 @@ export function MediaViewer({
     setDownloading(true);
     setDownloadError(false);
     try {
-      const asset = await http.request<Blob>(
-        "/v1/media/" + selected.assetId + "/content",
-        {
-          responseType: "blob",
-          timeoutMs: 90_000,
-          signal: controller.signal,
-        },
-      );
-      controller.signal.throwIfAborted();
-      const url = URL.createObjectURL(asset);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      await downloadMedia(http, selected.assetId, filename, controller.signal);
     } catch {
       if (!controller.signal.aborted) setDownloadError(true);
     } finally {

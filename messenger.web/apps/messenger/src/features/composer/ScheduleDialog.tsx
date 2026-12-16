@@ -47,10 +47,12 @@ function failure(row: ScheduledMessage) {
 function ScheduleDialog({
   onClose,
   onSchedule,
+  notice,
   conversationId,
 }: {
   onClose: () => void;
   onSchedule?: ScheduleHandler;
+  notice?: string;
   conversationId?: string;
 }) {
   const { http, db } = useRuntime();
@@ -225,7 +227,8 @@ function ScheduleDialog({
               Завтра в 09:00
             </Button>
           </div>
-          <Button disabled={busy || emptyText} onClick={save}>
+          {notice && <p role="status">{notice}</p>}
+          <Button disabled={busy || emptyText || !!notice} onClick={save}>
             {busy ? "Сохранение…" : editing ? "Сохранить" : "Запланировать"}
           </Button>
         </>
@@ -291,9 +294,11 @@ function ScheduleDialog({
 export function ScheduleButton({
   onSchedule,
   disabled,
+  notice,
 }: {
   onSchedule: ScheduleHandler;
   disabled?: boolean;
+  notice?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -306,7 +311,11 @@ export function ScheduleButton({
         onClick={() => setOpen(true)}
       />
       {open && (
-        <ScheduleDialog onSchedule={onSchedule} onClose={() => setOpen(false)} />
+        <ScheduleDialog
+          onSchedule={onSchedule}
+          notice={notice}
+          onClose={() => setOpen(false)}
+        />
       )}
     </>
   );

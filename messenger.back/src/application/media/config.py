@@ -16,6 +16,8 @@ class MediaConfig(BaseSettings):
             "image/gif",
             "application/pdf",
             "video/mp4",
+            "video/quicktime",
+            "video/webm",
             "audio/mpeg",
             "audio/ogg",
             "audio/webm",

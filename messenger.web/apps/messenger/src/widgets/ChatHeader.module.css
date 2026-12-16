@@ -58,7 +58,8 @@
   flex-shrink: 0;
 }
 
-.backBtn {
+.identity .backBtn,
+.actions .mobileTopics {
   display: none;
 }
 
@@ -89,8 +90,13 @@
     margin: 8px 8px 0;
   }
 
-  .backBtn {
+  .identity .backBtn,
+  .actions .mobileTopics {
     display: inline-grid;
+  }
+
+  .actions .desktopMembers {
+    display: none;
   }
 }
 

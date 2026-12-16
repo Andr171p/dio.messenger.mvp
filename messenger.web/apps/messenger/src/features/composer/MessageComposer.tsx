@@ -15,7 +15,14 @@ import {
 } from "@dio/messenger-core";
 import { Icon, IconButton } from "@dio/messenger-ui";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAuth } from "../../app/providers/AuthProvider.js";
 import { useRuntime } from "../../app/providers/RuntimeProvider.js";
 import { useConversationPolicy } from "../conversation/useConversationPolicy.js";
@@ -140,16 +147,25 @@ function ConversationComposer({
     };
   }, [db, accountKey, conversationId, threadId]);
 
+  const previousReply = useRef(reply);
   useEffect(() => {
     if (hydrated || draft === undefined || !db) return;
     setText(draft?.content ?? "");
     setDraftText(draft?.content ?? "");
     setAttachments(draft?.attachments ?? []);
     setMentions(draft?.mentionTokens ?? {});
-    if (draft?.draftReply && !useUiStore.getState().replyTarget)
+    if (draft?.draftReply && !useUiStore.getState().replyTarget) {
+      previousReply.current = draft.draftReply;
       clearReply(draft.draftReply);
+    }
     setHydrated(true);
   }, [draft, hydrated, db, clearReply]);
+
+  useLayoutEffect(() => {
+    if (reply && reply !== previousReply.current)
+      inputRef.current?.focus({ preventScroll: true });
+    previousReply.current = reply;
+  }, [reply]);
 
   useEffect(() => {
     if (!db || !accountKey || !hydrated || editingId || sending) return;
@@ -345,9 +361,24 @@ function ConversationComposer({
   }, [media]);
 
   function onAttach(input: HTMLInputElement) {
-    const files = Array.from(input.files ?? []);
+    addFiles(Array.from(input.files ?? []));
     input.value = "";
-    if (!files.length || !media || policy?.allowAttachments === false) return;
+  }
+
+  function pasteFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData.files);
+    if (addFiles(files)) event.preventDefault();
+  }
+
+  function addFiles(files: File[]) {
+    if (
+      !files.length ||
+      !media ||
+      disabled ||
+      editingId ||
+      policy?.allowAttachments === false
+    )
+      return false;
     const limit = policy?.maxAttachmentBytes ?? Infinity;
     const available = Math.max(0, maxFiles - savedMedia.length - selectedFiles.length);
     const valid = files.filter((file) => file.size <= limit);
@@ -373,6 +404,7 @@ function ConversationComposer({
     setSelectedFiles((current) => [...current, ...added]);
     closeTools();
     setAttachmentDialogOpen(true);
+    return true;
   }
 
   function closeAttachmentDialog() {
@@ -924,9 +956,15 @@ function ConversationComposer({
               ? `«${reply.quoteText}»`
               : maskSpoilers(reply.preview ?? "")}
           </span>
-          <button type="button" onClick={() => clearReply(null)}>
-            Отмена
-          </button>
+          <IconButton
+            icon="close"
+            size="sm"
+            label={reply.quoteText ? "Отменить цитирование" : "Отменить ответ"}
+            onClick={() => {
+              clearReply(null);
+              inputRef.current?.focus({ preventScroll: true });
+            }}
+          />
         </div>
       ) : null}
       {editingId ? (
@@ -1093,6 +1131,7 @@ function ConversationComposer({
             readOnly={sending && !!editingId}
             aria-label="Текст сообщения"
             placeholder="Написать сообщение…"
+            onPaste={pasteFiles}
             onChange={(e) => {
               const value = e.target.value;
               const before = value.slice(0, e.target.selectionStart);
@@ -1287,6 +1326,7 @@ function ConversationComposer({
           selectionError={selectionError}
           onCaptionChange={updateText}
           onFileSelection={onAttach}
+          onPaste={pasteFiles}
           onRemoveFile={(file) => {
             const jobId = stagedJobs.current.get(file);
             if (jobId) {

@@ -17,7 +17,7 @@ export function useMediaSource(
   mode: "visual" | "all" | "metadata" = "metadata",
 ) {
   const { http, media } = useRuntime();
-  const localPreview = assetId ? media?.getPreviewUrl(assetId) : undefined;
+  const localSource = assetId ? media?.getPreviewUrl(assetId) : undefined;
   const readyAsset = assetId ? media?.getReadyAsset(assetId) : undefined;
   const metadata = useQuery({
     queryKey: ["media-metadata", assetId],
@@ -33,13 +33,19 @@ export function useMediaSource(
       http!.get<components["schemas"]["MediaAssetDTO"]>("/v1/media/" + assetId),
   });
   const asset = metadata.data;
-  const contentType = asset?.contentType;
+  // MOV uploads predating server-side detection have a generic MIME type.
+  const contentType =
+    asset?.contentType === "application/octet-stream" && /\.mov$/i.test(asset.filename)
+      ? "video/quicktime"
+      : asset?.contentType;
+  const role = contentType === "video/quicktime" ? "preview" : "original";
+  const localPreview = role === "original" ? localSource : undefined;
   const image = contentType?.startsWith("image/");
   const loadSource =
     mode === "all" ||
     (mode === "visual" && (image || contentType?.startsWith("video/")));
   const access = useQuery({
-    queryKey: ["media-access", assetId],
+    queryKey: ["media-access", assetId, role],
     enabled:
       !!http && !!assetId && !localPreview && !!loadSource && asset?.status === "ready",
     staleTime: (query) => {
@@ -51,7 +57,7 @@ export function useMediaSource(
     queryFn: () =>
       http!.post<components["schemas"]["MediaAccessDTO"]>(
         "/v1/media/" + assetId + "/access",
-        { role: "original" },
+        { role },
       ),
   });
   const signed = access.data?.url;
@@ -69,11 +75,17 @@ export function useMediaSource(
     const controller = new AbortController();
     let objectUrl: string | undefined;
     void http
-      .request<Blob>("/v1/media/" + assetId + "/content", {
-        responseType: "blob",
-        timeoutMs: 90_000,
-        signal: controller.signal,
-      })
+      .request<Blob>(
+        "/v1/media/" +
+          assetId +
+          "/content" +
+          (role === "preview" ? "?role=preview" : ""),
+        {
+          responseType: "blob",
+          timeoutMs: 90_000,
+          signal: controller.signal,
+        },
+      )
       .then((blob) => {
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
@@ -86,10 +98,11 @@ export function useMediaSource(
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [assetId, http, shouldRead]);
+  }, [assetId, http, role, shouldRead]);
   const resolved = binary?.assetId === assetId ? binary : undefined;
   return {
     metadata,
+    contentType,
     source: localPreview ?? (proxy ? resolved?.source : url?.href),
     sourceError:
       !localPreview && (access.isError || (proxy && !!resolved && !resolved.source)),

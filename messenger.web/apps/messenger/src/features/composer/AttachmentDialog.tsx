@@ -4,7 +4,7 @@ import {
   type MediaUploadManager,
 } from "@dio/messenger-core";
 import { Button, Icon, IconButton } from "@dio/messenger-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ClipboardEventHandler, useEffect, useId, useRef, useState } from "react";
 import { ScheduleButton, type ScheduleRequest } from "./ScheduleDialog.js";
 import styles from "./AttachmentDialog.module.css";
 
@@ -20,6 +20,7 @@ export function AttachmentDialog({
   selectionError,
   onCaptionChange,
   onFileSelection,
+  onPaste,
   onRemoveFile,
   onRemoveSaved,
   onCancel,
@@ -34,6 +35,7 @@ export function AttachmentDialog({
   selectionError: string | null;
   onCaptionChange: (caption: string) => void;
   onFileSelection: (input: HTMLInputElement) => void;
+  onPaste: ClipboardEventHandler<HTMLTextAreaElement>;
   onRemoveFile: (file: File) => void;
   onRemoveSaved: (attachment: Attachment) => void;
   onCancel: () => void;
@@ -52,7 +54,7 @@ export function AttachmentDialog({
   const [error, setError] = useState<string>();
   const [blockedError, setBlockedError] = useState<string>();
   const sendLock = useRef(false);
-  const [ready, setReady] = useState(false);
+  const [scheduleNotice, setScheduleNotice] = useState<string>();
   const titleId = useId();
   const captionId = useId();
   const visualFiles = files.filter((file) => getInlineMediaPresentation(file.type));
@@ -87,20 +89,21 @@ export function AttachmentDialog({
   useEffect(() => {
     const checkStaged = () => {
       let nextBlocked: string | undefined;
+      let notice: string | undefined;
       for (const file of files) {
         const jobId = stagedUploadIds.get(file);
-        if (!jobId) continue;
-        const job = media.getJob(jobId);
-        if (job?.status === "failed" && !job.retryable) {
-          nextBlocked = `${file.name} · ${job.error ?? "Ошибка загрузки"}. Удалите файл из вложений.`;
-          break;
+        const job = jobId ? media.getJob(jobId) : undefined;
+        if (job?.status === "failed") {
+          notice = `${file.name} · ${job.error ?? "Ошибка загрузки"}. Удалите файл и добавьте его заново.`;
+          if (!job.retryable) {
+            nextBlocked = notice;
+            break;
+          }
+        } else if (job?.status !== "ready") {
+          notice ??= "Загрузка и проверка вложений…";
         }
       }
-      setReady(
-        files.every(
-          (file) => media.getJob(stagedUploadIds.get(file) ?? "")?.status === "ready",
-        ),
-      );
+      setScheduleNotice(notice);
       setBlockedError(nextBlocked);
     };
     checkStaged();
@@ -272,6 +275,7 @@ export function AttachmentDialog({
             placeholder="Добавить подпись…"
             rows={2}
             onChange={(event) => onCaptionChange(event.target.value)}
+            onPaste={onPaste}
             onKeyDown={(event) => {
               if (
                 event.key !== "Enter" ||
@@ -297,7 +301,8 @@ export function AttachmentDialog({
             Отмена
           </Button>
           <ScheduleButton
-            disabled={!ready || !!blockedError || !(files.length || saved.length)}
+            disabled={!!blockedError || !(files.length || saved.length)}
+            notice={scheduleNotice}
             onSchedule={(request) => onSchedule(asDocument, request)}
           />
           <Button
