@@ -15,7 +15,8 @@ import {
   type CSSProperties,
   type MouseEvent,
 } from "react";
-import { requiresMediaProxy, useMediaSource } from "./useMediaSource.js";
+import { downloadMedia } from "./downloadMedia.js";
+import { useMediaSource } from "./useMediaSource.js";
 import { VoicePlayer } from "./VoicePlayer.js";
 import styles from "./MessageTimeline.module.css";
 
@@ -55,11 +56,7 @@ export function MessageMedia({
   const [uploadJob, setUploadJob] = useState<MediaUploadJob | undefined>(() =>
     localUploadId ? media?.getJob(localUploadId) : undefined,
   );
-  const downloadObjectUrl = useRef<string | undefined>(undefined);
   const downloadRequest = useRef<AbortController | null>(null);
-  const [download, setDownload] = useState<
-    components["schemas"]["MediaAccessDTO"] | null
-  >(null);
 
   const isPendingUpload = !assetId || !!localUploadId;
 
@@ -100,32 +97,31 @@ export function MessageMedia({
     };
   }, [localUploadId, inMemoryPreview, db, accountKey]);
 
-  const { metadata, source, sourceError } = useMediaSource(
+  const {
+    metadata,
+    source,
+    sourceError,
+    contentType: mediaType,
+  } = useMediaSource(
     isPendingUpload ? "" : assetId,
     presentation === "file" || presentation === "voice" ? "metadata" : "visual",
   );
   const asset = metadata.data;
 
-  useEffect(
-    () => () => {
-      downloadRequest.current?.abort();
-      if (downloadObjectUrl.current) URL.revokeObjectURL(downloadObjectUrl.current);
-    },
-    [],
-  );
+  useEffect(() => () => downloadRequest.current?.abort(), []);
 
   const localPreviewUrl = inMemoryPreview ?? persistedPreview;
   const uploadProgress = uploadJob?.progress ?? 0;
-  const uploadFailed = uploadJob?.status === "failed" || (isPendingUpload && !!messageFailed);
+  const uploadFailed =
+    uploadJob?.status === "failed" || (isPendingUpload && !!messageFailed);
   const uploadRetryable =
-    uploadJob !== undefined ? !!uploadJob.retryable : !!localUploadId && !!persistedPreview;
+    uploadJob !== undefined
+      ? !!uploadJob.retryable
+      : !!localUploadId && !!persistedPreview;
   const uploadStatusText =
     uploadJob?.status === "scanning" || uploadJob?.status === "completing"
       ? "Проверка…"
-      : formatUploadBytes(
-          uploadProgress,
-          localMeta?.size ?? uploadJob?.file.size ?? 0,
-        );
+      : formatUploadBytes(uploadProgress, localMeta?.size ?? uploadJob?.file.size ?? 0);
 
   if (presentation === "voice") {
     return (
@@ -354,58 +350,23 @@ export function MessageMedia({
   }
 
   const canPreview =
-    presentation !== "file" &&
-    !!asset &&
-    /^(image|audio|video)\//.test(asset.contentType);
+    presentation !== "file" && !!mediaType && /^(image|audio|video)\//.test(mediaType);
 
   async function openFile(event: MouseEvent<HTMLButtonElement>) {
-    if (!http || opening) return;
+    if (!http || !asset || opening) return;
     const opener = event.currentTarget;
-    const target = window.open("about:blank", "_blank");
-    if (target) target.opener = null;
     const controller = new AbortController();
     downloadRequest.current = controller;
     setOpening(true);
     setOpenError("");
-    setDownload(null);
     try {
-      const signed = await http.request<components["schemas"]["MediaAccessDTO"]>(
-        "/v1/media/" + assetId + "/access",
-        {
-          method: "POST",
-          json: { role: "original" },
-          signal: controller.signal,
-        },
-      );
-      const url = new URL(signed.url);
-      if (requiresMediaProxy(url)) {
-        target?.close();
-        const blob = await http.request<Blob>("/v1/media/" + assetId + "/content", {
-          responseType: "blob",
-          timeoutMs: 90_000,
-          signal: controller.signal,
-        });
-        controller.signal.throwIfAborted();
-        if (downloadObjectUrl.current) URL.revokeObjectURL(downloadObjectUrl.current);
-        downloadObjectUrl.current = URL.createObjectURL(blob);
-        setDownload({ ...signed, url: downloadObjectUrl.current });
-        return;
-      }
-      if (
-        url.protocol !== "https:" &&
-        !(import.meta.env.DEV && url.protocol === "http:")
-      ) {
-        throw new Error("Invalid download URL");
-      }
-      if (target) target.location.replace(url.href);
-      else setDownload(signed);
+      await downloadMedia(http, assetId, asset.filename, controller.signal);
     } catch (error) {
-      target?.close();
       if (controller.signal.aborted) return;
       setOpenError(
         error instanceof HttpError && [403, 404, 410].includes(error.status)
           ? "Нет доступа к файлу"
-          : "Не удалось открыть файл. Повторите попытку.",
+          : "Не удалось скачать файл. Повторите попытку.",
       );
       opener.focus({ preventScroll: true });
     } finally {
@@ -426,7 +387,7 @@ export function MessageMedia({
     );
   }
 
-  const video = asset.contentType.startsWith("video/");
+  const video = mediaType?.startsWith("video/");
   const visual =
     canPreview &&
     (video || asset.contentType.startsWith("image/")) &&
@@ -528,16 +489,6 @@ export function MessageMedia({
         </span>
       </button>
       {openError ? <p role="alert">{openError}</p> : null}
-      {download && Date.parse(download.expiresAt) > Date.now() ? (
-        <a
-          href={download.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          download={download.url.startsWith("blob:") ? asset.filename : undefined}
-        >
-          {download.url.startsWith("blob:") ? "Скачать файл" : "Открыть файл"}
-        </a>
-      ) : null}
     </div>
   );
 }
@@ -552,7 +503,8 @@ function formatBytes(bytes: number): string {
 function formatUploadBytes(progress: number, totalBytes: number): string {
   if (!totalBytes) return `Загрузка ${progress}%`;
   const loaded = Math.min(totalBytes, Math.round((totalBytes * progress) / 100));
-  const divisor = totalBytes >= 1024 * 1024 ? 1024 * 1024 : totalBytes >= 1024 ? 1024 : 1;
+  const divisor =
+    totalBytes >= 1024 * 1024 ? 1024 * 1024 : totalBytes >= 1024 ? 1024 : 1;
   const unit = divisor === 1 ? "Б" : divisor === 1024 ? "КБ" : "МБ";
   const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   return `${fmt.format(loaded / divisor)} / ${fmt.format(totalBytes / divisor)} ${unit}`;

@@ -9,7 +9,7 @@ import {
 } from "../commands/mediaUploads.js";
 import { sendMessage } from "../commands/sendMessage.js";
 import { readMessageBlocks } from "../content/blocks.js";
-import { MediaUploadManager } from "../media/MediaUploadManager.js";
+import { getInlineMediaPresentation, MediaUploadManager } from "../media/MediaUploadManager.js";
 import { OutboxProcessor } from "../outbox/outboxProcessor.js";
 import { openMessengerDatabase } from "../storage/database.js";
 import { HttpClient } from "../transport/httpClient.js";
@@ -19,6 +19,10 @@ afterEach(() => {
 });
 
 describe("Telegram-style optimistic media upload pipeline", () => {
+  it.each(["video/quicktime", "video/webm", "video/mp4"])("previews %s inline", (type) => {
+    expect(getInlineMediaPresentation(type)).toBe("video");
+  });
+
   it("creates message in 'uploading' state, lets text messages bypass it in outbox, and flushes clean wire blocks once ready", async () => {
     const accountKey = `media-pipeline-${crypto.randomUUID()}`;
     const conversationId = "conv-video";

@@ -15,7 +15,7 @@ import {
 } from "@dio/messenger-core";
 import { Icon, IconButton } from "@dio/messenger-ui";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAuth } from "../../app/providers/AuthProvider.js";
 import { useRuntime } from "../../app/providers/RuntimeProvider.js";
 import { useConversationPolicy } from "../conversation/useConversationPolicy.js";
@@ -140,16 +140,25 @@ function ConversationComposer({
     };
   }, [db, accountKey, conversationId, threadId]);
 
+  const previousReply = useRef(reply);
   useEffect(() => {
     if (hydrated || draft === undefined || !db) return;
     setText(draft?.content ?? "");
     setDraftText(draft?.content ?? "");
     setAttachments(draft?.attachments ?? []);
     setMentions(draft?.mentionTokens ?? {});
-    if (draft?.draftReply && !useUiStore.getState().replyTarget)
+    if (draft?.draftReply && !useUiStore.getState().replyTarget) {
+      previousReply.current = draft.draftReply;
       clearReply(draft.draftReply);
+    }
     setHydrated(true);
   }, [draft, hydrated, db, clearReply]);
+
+  useLayoutEffect(() => {
+    if (reply && reply !== previousReply.current)
+      inputRef.current?.focus({ preventScroll: true });
+    previousReply.current = reply;
+  }, [reply]);
 
   useEffect(() => {
     if (!db || !accountKey || !hydrated || editingId || sending) return;
@@ -924,9 +933,15 @@ function ConversationComposer({
               ? `«${reply.quoteText}»`
               : maskSpoilers(reply.preview ?? "")}
           </span>
-          <button type="button" onClick={() => clearReply(null)}>
-            Отмена
-          </button>
+          <IconButton
+            icon="close"
+            size="sm"
+            label={reply.quoteText ? "Отменить цитирование" : "Отменить ответ"}
+            onClick={() => {
+              clearReply(null);
+              inputRef.current?.focus({ preventScroll: true });
+            }}
+          />
         </div>
       ) : null}
       {editingId ? (

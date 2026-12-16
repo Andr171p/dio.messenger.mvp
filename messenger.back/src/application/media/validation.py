@@ -48,7 +48,9 @@ def sniff_content_type(header: bytes) -> SniffResult:
             brand = header[offset + 4 : offset + 8]
             if brand in {b"M4A ", b"M4B ", b"M4P "}:
                 return SniffResult(detected_content_type="audio/mp4", matched=True)
-            if brand in {b"mp42", b"isom", b"iso2", b"avc1", b"MSNV"}:
+            if brand == b"qt  ":
+                return SniffResult(detected_content_type="video/quicktime", matched=True)
+            if brand in {b"mp41", b"mp42", b"isom", b"iso2", b"avc1", b"MSNV"}:
                 return SniffResult(detected_content_type="video/mp4", matched=True)
     for prefix, content_type in _MAGIC:
         if header.startswith(prefix):
@@ -79,6 +81,8 @@ def validate_declared_vs_sniffed(
             return f"Detected content type {sniffed.detected_content_type!r} is not allowed."
         return None
     if declared_content_type in _MP4_FAMILY and sniffed.detected_content_type in _MP4_FAMILY:
+        return None
+    if declared_content_type == "video/webm" and sniffed.detected_content_type == "audio/webm":
         return None
     if declared_content_type != sniffed.detected_content_type:
         return (

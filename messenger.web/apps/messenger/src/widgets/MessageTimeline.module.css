@@ -220,34 +220,34 @@
   color: var(--dio-text-secondary);
 }
 
-.messageStack:has(.visualMedia) {
+.messageStack:has(.blockStack > .visualMedia) {
   max-width: min(76%, 460px);
 }
 
-.bubble:has(.visualMedia) {
+.bubble:has(> .blockStack > .visualMedia) {
   position: relative;
   padding: 0;
   border: 0;
 }
 
-.bubble:has(.visualMedia) > :is(.reply, .forwarded) {
+.bubble:has(> .blockStack > .visualMedia) > :is(.reply, .forwarded) {
   margin: 6px 12px;
 }
 
-.bubble:has(.visualMedia) > .author {
+.bubble:has(> .blockStack > .visualMedia) > .author {
   margin: 0;
   padding: 6px 12px 2px;
 }
 
-.bubble:has(.visualMedia) > .blockStack {
+.bubble:has(> .blockStack > .visualMedia) > .blockStack {
   gap: 2px;
 }
 
-.bubble:has(.visualMedia) > .blockStack > :not(.visualMedia) {
+.bubble:has(> .blockStack > .visualMedia) > .blockStack > :not(.visualMedia) {
   margin: 7px 12px 0;
 }
 
-.bubble:has(.visualMedia) > :is(.footer, .receiptCount) {
+.bubble:has(> .blockStack > .visualMedia) > :is(.footer, .receiptCount) {
   padding: 2px 12px 6px;
 }
 
@@ -321,7 +321,7 @@
   border-start-end-radius: var(--dio-radius-lg);
 }
 
-.bubble:has(.visualMedia):has(> .footer > .meta:only-child):has(> .blockStack > .text:last-child) {
+.bubble:has(> .blockStack > .visualMedia):has(> .footer > .meta:only-child):has(> .blockStack > .text:last-child) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
 
@@ -535,7 +535,7 @@
     width: min(320px, 88%);
   }
 
-  .messageStack:has(.visualMedia) {
+  .messageStack:has(.blockStack > .visualMedia) {
     max-width: min(88%, 460px);
   }
 }

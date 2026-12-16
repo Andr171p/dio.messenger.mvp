@@ -270,6 +270,7 @@ export function VoiceRecorder({
     <>
       <div
         className={composerStyles.composerShell}
+        data-idle={phase === "idle" || undefined}
         onKeyDown={(event) => {
           if (
             event.key !== "Escape" ||

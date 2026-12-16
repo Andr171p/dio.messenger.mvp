@@ -1,5 +1,5 @@
-from typing import Annotated
-
+from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response, status
@@ -19,6 +19,7 @@ from src.application.media.dtos import (
     MediaGalleryPositionDTO,
     UploadResponseDTO,
 )
+from src.domain.media import MediaObjectRole
 
 router = APIRouter(prefix="/v1/media", tags=["media"])
 
@@ -164,21 +165,26 @@ async def get_media_content(
     conversation_repository: ConversationRepositoryDep,
     membership_repository: MembershipRepositoryDep,
     storage: S3ClientDep,
+    role: Literal["original", "preview"] = "original",
 ) -> StreamingResponse:
     asset, media_object = await commands.require_accessible_object(
         asset_id,
+        role=MediaObjectRole(role),
         actor=auth,
         media_repository=media_repository,
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
     )
+    preview = media_object.role is MediaObjectRole.PREVIEW
     return StreamingResponse(
         storage.download_stream(media_object.key),
-        media_type=asset.content_type,
+        media_type=media_object.content_type if preview else asset.content_type,
         headers={
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
-            "Content-Disposition": "attachment",
+            "Content-Disposition": "inline"
+            if preview
+            else f"attachment; filename*=UTF-8''{quote(asset.filename, safe='')}",
         },
     )
 

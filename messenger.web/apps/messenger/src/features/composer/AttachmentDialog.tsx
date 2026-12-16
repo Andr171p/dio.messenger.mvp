@@ -52,7 +52,7 @@ export function AttachmentDialog({
   const [error, setError] = useState<string>();
   const [blockedError, setBlockedError] = useState<string>();
   const sendLock = useRef(false);
-  const [ready, setReady] = useState(false);
+  const [scheduleNotice, setScheduleNotice] = useState<string>();
   const titleId = useId();
   const captionId = useId();
   const visualFiles = files.filter((file) => getInlineMediaPresentation(file.type));
@@ -87,20 +87,21 @@ export function AttachmentDialog({
   useEffect(() => {
     const checkStaged = () => {
       let nextBlocked: string | undefined;
+      let notice: string | undefined;
       for (const file of files) {
         const jobId = stagedUploadIds.get(file);
-        if (!jobId) continue;
-        const job = media.getJob(jobId);
-        if (job?.status === "failed" && !job.retryable) {
-          nextBlocked = `${file.name} · ${job.error ?? "Ошибка загрузки"}. Удалите файл из вложений.`;
-          break;
+        const job = jobId ? media.getJob(jobId) : undefined;
+        if (job?.status === "failed") {
+          notice = `${file.name} · ${job.error ?? "Ошибка загрузки"}. Удалите файл и добавьте его заново.`;
+          if (!job.retryable) {
+            nextBlocked = notice;
+            break;
+          }
+        } else if (job?.status !== "ready") {
+          notice ??= "Загрузка и проверка вложений…";
         }
       }
-      setReady(
-        files.every(
-          (file) => media.getJob(stagedUploadIds.get(file) ?? "")?.status === "ready",
-        ),
-      );
+      setScheduleNotice(notice);
       setBlockedError(nextBlocked);
     };
     checkStaged();
@@ -297,7 +298,8 @@ export function AttachmentDialog({
             Отмена
           </Button>
           <ScheduleButton
-            disabled={!ready || !!blockedError || !(files.length || saved.length)}
+            disabled={!!blockedError || !(files.length || saved.length)}
+            notice={scheduleNotice}
             onSchedule={(request) => onSchedule(asDocument, request)}
           />
           <Button

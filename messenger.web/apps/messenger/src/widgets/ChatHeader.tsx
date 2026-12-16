@@ -104,7 +104,7 @@ export function ChatHeader() {
     retry: false,
   });
   const mobilePane = useUiStore((s) => s.mobilePane);
-  const setMobilePane = useUiStore((s) => s.setMobilePane);
+  const selectConversation = useUiStore((s) => s.setSelectedConversation);
   const setSearchOpen = useUiStore((s) => s.setSearchPanelOpen);
   const [, bump] = useState(0);
   const [policyFor, setPolicyFor] = useState<string | null>(null);
@@ -238,7 +238,7 @@ export function ChatHeader() {
               label="Назад к списку"
               icon="back"
               size="sm"
-              onClick={() => setMobilePane("list")}
+              onClick={() => selectConversation(null)}
             />
           ) : null}
           <button
@@ -277,7 +277,17 @@ export function ChatHeader() {
               onClick={() => setPolicyFor(conversationId)}
             />
           ) : null}
+          {!!topics.data?.length && (
+            <IconButton
+              className={styles.mobileTopics}
+              label="Темы группы"
+              icon="hash"
+              size="sm"
+              onClick={() => useUiStore.getState().setTopicsOpen(true)}
+            />
+          )}
           <IconButton
+            className={topics.data?.length ? styles.desktopMembers : undefined}
             label="Участники беседы"
             icon="people"
             size="sm"
