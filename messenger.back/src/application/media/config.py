@@ -1,4 +1,4 @@
-from pydantic import Field, NonNegativeInt, PositiveInt
+from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,3 +32,5 @@ class MediaConfig(BaseSettings):
     # Переопределение путей к ffmpeg/ffprobe; пустое значение = поиск в PATH.
     ffmpeg_path: str = Field(default="")
     ffprobe_path: str = Field(default="")
+    ffmpeg_timeout_seconds: PositiveFloat = Field(default=45, allow_inf_nan=False)
+    download_timeout_seconds: PositiveFloat = Field(default=60, allow_inf_nan=False)
