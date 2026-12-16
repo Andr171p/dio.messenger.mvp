@@ -4,7 +4,17 @@ from datetime import datetime
 from uuid import UUID
 
 from ddf.infra.database.sqlalchemy import Base, EntityMixin
-from sqlalchemy import BigInteger, Computed, DateTime, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Computed,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +44,14 @@ class MessageOrm(EntityMixin, Base):
     )
 
     __table_args__ = (
+        Index("ix_messages_live_org", "organization_id", postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_messages_search_vector_gin", "search_vector", postgresql_using="gin"),
+        Index(
+            "ix_messages_search_text_trgm",
+            "search_text",
+            postgresql_using="gin",
+            postgresql_ops={"search_text": "gin_trgm_ops"},
+        ),
         UniqueConstraint("conversation_id", "created_seq", name="uq_messages_conversation_created_seq"),
         UniqueConstraint(
             "conversation_id",
