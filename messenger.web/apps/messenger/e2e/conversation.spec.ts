@@ -126,6 +126,29 @@ test.beforeEach(async ({ context }) => {
   });
 });
 
+test("новогодний колпак появляется и исчезает по местной дате", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.clock.setFixedTime(new Date(2026, 11, 9, 23, 59));
+  await page.goto("/");
+  const rail = page.getByRole("navigation", { name: "Навигация DIO Chat" });
+  const logo = rail.locator('img[src="/brand/dios-mark.png"]');
+  const hat = rail.getByTestId("holiday-hat");
+  await expect(logo).toBeVisible();
+  await expect(hat).toHaveCount(0);
+
+  for (const date of [new Date(2026, 11, 10), new Date(2027, 0, 8, 23, 59)]) {
+    await page.clock.setFixedTime(date);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(hat).toBeVisible();
+    await expect(logo).toBeVisible();
+  }
+
+  await page.clock.setFixedTime(new Date(2027, 0, 9));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(hat).toHaveCount(0);
+  await expect(logo).toBeVisible();
+});
+
 test("сохраняет черновик и восстанавливает контекстную панель", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 840 });
   await page.goto("/");
@@ -218,6 +241,22 @@ test("поиск в шапке ограничен открытой беседо�
   await expect(
     page.locator("main").getByText("Проверяем доступ к VPN.", { exact: true }),
   ).toBeVisible();
+});
+
+test("на узком экране доступны реакции 👎 и 😂", async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 740 });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const message = page.getByText("Уже есть заявка.", { exact: true });
+  const reactions = page.getByRole("toolbar", { name: "Реакции" });
+  for (const emoji of ["👎", "😂"]) {
+    await message.click({ button: "right" });
+    await expect(reactions.getByRole("button")).toHaveCount(8);
+    await reactions.getByRole("button", { name: emoji, exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: `${emoji} 1`, exact: true }),
+    ).toBeVisible();
+  }
 });
 
 test("на телефоне ответ сохраняет ширину поля и фокус ввода", async ({ page }) => {

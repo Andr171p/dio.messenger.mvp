@@ -409,17 +409,18 @@
   align-items: stretch;
   gap: 6px;
   width: max-content;
-  min-width: 220px;
-  max-width: min(280px, calc(100vw - 16px));
+  min-width: min(220px, calc(100vw - 16px));
+  max-width: min(296px, calc(100vw - 16px));
 }
 
 .reactionBar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 2px;
   padding: 6px 8px;
-  border-radius: 999px;
+  border-radius: 24px;
   background: var(--dio-sidebar);
   border: 1px solid var(--dio-border-subtle);
   box-shadow: var(--dio-shadow-sm);
@@ -427,6 +428,7 @@
 
 .reactionPick {
   border: none;
+  padding: 0;
   background: transparent;
   cursor: pointer;
   font-size: 18px;

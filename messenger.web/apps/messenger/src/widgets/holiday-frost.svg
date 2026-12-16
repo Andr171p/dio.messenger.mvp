@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <defs>
+    <linearGradient id="ice" x2=".7" y2="1">
+      <stop stop-color="#efffff" stop-opacity=".95"/>
+      <stop offset=".32" stop-color="#c0e5ff" stop-opacity=".26"/>
+      <stop offset=".58" stop-color="#7eb3e4" stop-opacity=".16"/>
+      <stop offset=".85" stop-color="#b5e6fa" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#edfcff"/>
+    </linearGradient>
+    <linearGradient id="rime">
+      <stop stop-color="#87b6ce"/>
+      <stop offset=".36" stop-color="white"/>
+      <stop offset=".74" stop-color="#c2e9fa"/>
+      <stop offset="1" stop-color="#699abb"/>
+    </linearGradient>
+    <radialGradient id="velvet" cx=".35" cy=".2" r=".74">
+      <stop stop-color="#ff7973"/>
+      <stop offset=".35" stop-color="#ed3737"/>
+      <stop offset=".7" stop-color="#ba1424"/>
+      <stop offset="1" stop-color="#75132a"/>
+    </radialGradient>
+    <radialGradient id="fur" cx=".37" cy=".23" r=".8">
+      <stop stop-color="#fffdf7"/>
+      <stop offset=".45" stop-color="#fcfdff"/>
+      <stop offset=".76" stop-color="#d2e2ee"/>
+      <stop offset="1" stop-color="#90abc5"/>
+    </radialGradient>
+    <pattern id="snow" width="17" height="19" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="6" r="1" fill="white" opacity=".7"/>
+      <circle cx="10" cy="9" r=".7" fill="white"/>
+      <circle cx="8" cy="16" r=".8" fill="white" opacity=".5"/>
+    </pattern>
+    <path id="glaze" fill-rule="evenodd" d="M45 158Q47 142 45 124Q42 102 49 94Q48 87 54 83Q61 67 84 63L136 59Q151 77 148 103Q151 116 145 129L141 156Q140 161 138 153Q136 140 131 150Q127 153 125 177Q123 185 121 173Q120 157 115 164Q111 174 110 165Q108 162 101 165Q86 167 73 159Q68 158 66 171Q64 175 63 168Q57 164 56 182Q54 190 52 178Q51 164 47 164Q44 164 45 158Z
+      M79 114Q80 98 86 100Q88 116 90 105Q91 93 100 97Q104 101 106 98Q115 101 114 111Q113 123 107 124Q103 125 101 129Q88 134 79 121Z"/>
+    <path id="cap" d="M81 57Q90 35 116 29Q130 22 139 28L158 42Q166 48 168 68L171 92L162 94Q153 74 144 72L138 86Z"/>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <use href="#glaze" fill="url(#ice)" stroke="#77a4bf" stroke-width="1.6"/>
+    <use href="#glaze" fill="url(#snow)"/>
+    <path fill="url(#rime)" d="M46 159Q53 148 51 118Q51 97 60 94Q65 90 66 105Q70 108 71 93Q75 79 96 70L78 66Q58 71 52 89Q43 102 47 128Z
+      M129 80Q130 101 135 112Q136 92 140 88L145 83Z
+      M76 119Q77 139 91 142Q102 145 106 138Q111 134 113 148Q117 149 118 134Q128 123 122 107Q120 125 105 132Q87 138 76 119Z"/>
+    <path fill="none" stroke="#e4f9ff" stroke-width="3" d="M51 108Q52 96 59 89M74 86Q80 73 94 72M82 155Q104 165 123 148M128 143Q142 128 142 106"/>
+    <path fill="white" d="M56 119L58 126L62 128L58 129L56 136L55 129L51 128L55 126ZM131 116L133 121L136 122L133 123L131 129L130 123L126 122L130 121Z"/>
+    <use href="#cap" fill="url(#velvet)" stroke="#8a2334" stroke-width="1.6"/>
+    <path fill="#690c20" opacity=".75" d="M146 72Q143 54 122 41Q137 46 141 54Q140 40 132 30Q150 44 146 72M147 71Q149 50 157 44Q151 57 153 66Z"/>
+    <path fill="#fa6660" d="M150 70Q153 53 158 48L166 80Q158 65 158 58Z"/>
+    <path fill="none" stroke="#ffb2a9" stroke-width="2.2" d="M92 47Q102 35 118 33M143 34L155 44"/>
+    <use href="#cap" fill="url(#snow)" opacity=".58"/>
+    <path fill="#253859" opacity=".42" d="M68 72Q97 75 117 91L145 107L145 89L80 57Z"/>
+    <g fill="url(#fur)" stroke="#8ba5bc" stroke-width="1.5">
+      <path d="M68 66Q65 63 70 58Q69 54 75 52Q75 46 82 47Q86 43 92 47Q98 45 104 49Q112 48 117 54Q126 53 131 61Q139 60 143 68Q151 69 151 76Q156 80 152 86Q153 91 149 94Q147 102 140 98Q136 99 131 93Q124 93 120 87Q111 87 106 81Q97 82 92 77Q85 79 79 74Q65 76 68 66Z"/>
+      <path d="M155 98Q153 92 158 89Q160 83 167 85Q173 81 177 87Q184 88 182 95Q185 101 178 105Q175 112 168 109Q161 112 159 106Q153 105 155 98Z"/>
+    </g>
+    <path fill="none" stroke="#fff" stroke-width="3" d="M74 61Q79 50 89 52M100 53L114 58M160 95Q162 89 168 89"/>
+  </g>
+</svg>
