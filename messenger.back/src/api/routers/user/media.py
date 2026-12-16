@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+
 from urllib.parse import quote
 from uuid import UUID
 
