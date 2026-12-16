@@ -405,6 +405,37 @@ test("позволяет выбрать время отправки музыки
   await expect(attachments).toBeHidden();
 });
 
+test("вставляет видео и аудио в одно сообщение, сохраняя подпись", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  const editor = page.getByRole("textbox", { name: "Текст сообщения" });
+  await editor.fill("Материалы");
+  const paste = (node: HTMLElement | SVGElement, types: string[]) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "текст из буфера");
+    for (const type of types) {
+      clipboardData.items.add(new File(["data"], type.replace("/", "."), { type }));
+    }
+    return node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+  expect(await editor.evaluate(paste, [])).toBe(true);
+  expect(await editor.evaluate(paste, ["video/mp4"])).toBe(false);
+  const dialog = page.getByRole("dialog", { name: "Отправить видео" });
+  const caption = dialog.getByRole("textbox", { name: "Подпись" });
+  await expect(caption).toBeFocused();
+  expect(await caption.evaluate(paste, ["audio/mpeg", "audio/ogg"])).toBe(false);
+  const files = page.getByRole("dialog", { name: "Отправить вложения" });
+  for (const name of ["video.mp4", "audio.mpeg", "audio.ogg"])
+    await expect(files.getByText(name, { exact: true })).toBeVisible();
+  await expect(files.getByRole("textbox", { name: "Подпись" })).toHaveValue(
+    "Материалы",
+  );
+  await files.getByRole("button", { name: "Отмена" }).click();
+  await expect(editor).toHaveValue("Материалы");
+});
+
 test("просматривает фото и переносит черновик в подпись к файлу", async ({ page }) => {
   const assetId = "12345678-3456-4000-8000-123456789012";
   const filename = "dios-mark.png";
@@ -470,7 +501,15 @@ test("просматривает фото и переносит черновик
   await expect(editor).toBeFocused();
 
   await editor.fill("Логотип для документации");
-  await page.locator("input[type=file]").setInputFiles(transparentPng);
+  await editor.evaluate(async (node, name) => {
+    const blob = await (await fetch("/brand/dios-mark.png")).blob();
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], name, { type: blob.type }));
+    clipboardData.setData("text/plain", "https://example.com/logo.png");
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  }, filename);
   await expect(caption).toHaveValue("Логотип для документации");
   await dialog.getByRole("checkbox", { name: "Отправить как файл" }).check();
   await expect(dialog.getByText(filename, { exact: true })).toBeVisible();

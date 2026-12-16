@@ -4,7 +4,7 @@ import {
   type MediaUploadManager,
 } from "@dio/messenger-core";
 import { Button, Icon, IconButton } from "@dio/messenger-ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ClipboardEventHandler, useEffect, useId, useRef, useState } from "react";
 import { ScheduleButton, type ScheduleRequest } from "./ScheduleDialog.js";
 import styles from "./AttachmentDialog.module.css";
 
@@ -20,6 +20,7 @@ export function AttachmentDialog({
   selectionError,
   onCaptionChange,
   onFileSelection,
+  onPaste,
   onRemoveFile,
   onRemoveSaved,
   onCancel,
@@ -34,6 +35,7 @@ export function AttachmentDialog({
   selectionError: string | null;
   onCaptionChange: (caption: string) => void;
   onFileSelection: (input: HTMLInputElement) => void;
+  onPaste: ClipboardEventHandler<HTMLTextAreaElement>;
   onRemoveFile: (file: File) => void;
   onRemoveSaved: (attachment: Attachment) => void;
   onCancel: () => void;
@@ -273,6 +275,7 @@ export function AttachmentDialog({
             placeholder="Добавить подпись…"
             rows={2}
             onChange={(event) => onCaptionChange(event.target.value)}
+            onPaste={onPaste}
             onKeyDown={(event) => {
               if (
                 event.key !== "Enter" ||
