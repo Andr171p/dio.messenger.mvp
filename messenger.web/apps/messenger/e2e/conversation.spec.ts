@@ -455,9 +455,10 @@ test("вставляет видео и аудио в одно сообщение
     for (const type of types) {
       clipboardData.items.add(new File(["data"], type.replace("/", "."), { type }));
     }
-    return node.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-    );
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    // Firefox does not expose files from ClipboardEventInit on synthetic paste.
+    Object.defineProperty(event, "clipboardData", { value: clipboardData });
+    return node.dispatchEvent(event);
   };
   expect(await editor.evaluate(paste, [])).toBe(true);
   expect(await editor.evaluate(paste, ["video/mp4"])).toBe(false);
@@ -545,9 +546,9 @@ test("просматривает фото и переносит черновик
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([blob], name, { type: blob.type }));
     clipboardData.setData("text/plain", "https://example.com/logo.png");
-    node.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-    );
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: clipboardData });
+    node.dispatchEvent(event);
   }, filename);
   await expect(caption).toHaveValue("Логотип для документации");
   await dialog.getByRole("checkbox", { name: "Отправить как файл" }).check();
@@ -810,11 +811,8 @@ test("владелец сохраняет правила и открывает �
   await expect(attachmentTypes.getByRole("button")).toHaveText(["Опрос"]);
 });
 
-test("проверяет доступ и запрашивает новую ссылку при каждом открытии файла", async ({
-  context,
-  page,
-}) => {
-  let grants = 0;
+test("проверяет доступ при каждом скачивании файла", async ({ page }) => {
+  let downloads = 0;
   const assetId = "12345678-3456-4000-8000-123456789012";
   await page.route(`**/v1/conversations/${chatId}/snapshot?*`, (route) =>
     route.fulfill({
@@ -837,30 +835,23 @@ test("проверяет доступ и запрашивает новую сс�
       },
     }),
   );
-  await page.route(`**/v1/media/${assetId}/access`, (route) => {
-    grants += 1;
-    return grants === 1
-      ? route.fulfill({
-          json: {
-            url: "https://files.example.invalid/vpn.pdf",
-            expiresAt: new Date(Date.now() + 60_000).toISOString(),
-          },
-        })
+  await page.route(`**/v1/media/${assetId}/content`, (route) => {
+    downloads += 1;
+    return downloads === 1
+      ? route.fulfill({ contentType: "application/pdf", body: "%PDF-1.7" })
       : route.fulfill({ status: 403 });
   });
-  await context.route("https://files.example.invalid/vpn.pdf", (route) =>
-    route.fulfill({ status: 200, body: "fixture" }),
-  );
   await page.goto("/");
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
   const file = page.getByRole("button", { name: /vpn.pdf/ });
+  const download = page.waitForEvent("download");
   await file.click();
-  await expect.poll(() => grants).toBe(1);
+  expect((await download).suggestedFilename()).toBe("vpn.pdf");
   await file.click();
   await expect(
     page.getByRole("alert").filter({ hasText: "Нет доступа к файлу" }),
   ).toBeVisible();
-  expect(grants).toBe(2);
+  expect(downloads).toBe(2);
 });
 
 test("открывает меню редактора наведением и сохраняет форматирование", async ({
@@ -1353,7 +1344,10 @@ test("изображение остаётся внутри опроса при �
   await checkBounds();
 });
 
-test("для MOV запрашивает превью и скачивает оригинал с именем", async ({ page }) => {
+test("для MOV запрашивает превью и скачивает оригинал с именем", async ({
+  page,
+  browserName,
+}) => {
   const assetId = crypto.randomUUID();
   const filename = "Съёмка 01.MOV";
   await page.route(`**/v1/conversations/${chatId}/snapshot?*`, (route) =>
@@ -1388,9 +1382,27 @@ test("для MOV запрашивает превью и скачивает ор�
   expect((await access).postDataJSON()).toEqual({ role: "preview" });
   const viewer = page.getByRole("dialog", { name: "Предпросмотр " + filename });
   await expect(viewer.getByText("Предпросмотр недоступен")).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => {
+      if (
+        event.target instanceof HTMLAnchorElement &&
+        event.target.href.startsWith("blob:")
+      ) {
+        document.body.dataset.requestedDownloadName = event.target.download;
+      }
+    });
+  });
   const download = page.waitForEvent("download");
   await viewer.getByRole("button", { name: "Скачать файл" }).click();
-  expect((await download).suggestedFilename()).toBe(filename);
+  const suggested = (await download).suggestedFilename();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-requested-download-name",
+    filename,
+  );
+  // WebKit may sanitize the space in the suggested name of a blob download.
+  expect(
+    browserName === "webkit" ? [filename, filename.replace(" ", "_")] : [filename],
+  ).toContain(suggested);
 });
 
 test("открывает изображение внутри чата и возвращает фокус к вложению", async ({
@@ -1539,7 +1551,18 @@ test("сохраняет размеры и положение ленты при 
   hold = true;
   const request = page.waitForRequest("**/v1/sync/manifest");
   try {
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.evaluate(() => {
+      // A synthetic focus event does not restore visibility in a headless browser.
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "visible",
+      });
+      try {
+        window.dispatchEvent(new Event("focus"));
+      } finally {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    });
     await request;
     await expect(page.getByText("Подключение…", { exact: true })).toBeHidden();
     expect(await readPosition()).toEqual(before);
@@ -1805,16 +1828,17 @@ test("показывает контрагента в своём профиле �
     full_name: "Павел Орлов",
     username: "pavel",
     counterparty_id: resourceId,
-    avatar_url: "https://example.com/avatar.jpg",
+    avatar_url: "/brand/dios-mark.png",
   };
   let removed = false;
-  await page.route("**/api/v1/users/me", (route) => route.fulfill({ json: user }));
+  const profile = () => ({ ...user, avatar_url: removed ? null : user.avatar_url });
+  await page.route("**/api/v1/users/me", (route) => route.fulfill({ json: profile() }));
   await page.route("**/api/v1/counterparties/" + resourceId, (route) =>
     route.fulfill({ json: { name: "Команда DIO" } }),
   );
   await page.route("**/api/v1/users/me/avatar", (route) => {
     removed = route.request().method() === "DELETE";
-    return route.fulfill({ json: { ...user, avatar_url: null } });
+    return route.fulfill({ json: profile() });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Мой профиль", exact: true }).click();
