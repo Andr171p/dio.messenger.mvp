@@ -7,6 +7,7 @@ ffprobe подключается только если PCM был обрезан
 
 import array
 import asyncio
+from contextlib import suppress
 from math import sqrt
 
 # Потолок декодированного PCM для waveform (~17.5 мин при 8 kHz mono s16le).
@@ -16,9 +17,45 @@ _MAX_WAVEFORM_PCM_BYTES = 16 * 1024 * 1024
 _CHUNK = 64 * 1024
 
 
-async def probe_duration_ms(path: str, *, ffprobe_path: str) -> int:
-    """Длительность файла в миллисекундах (ffprobe). Raises on failure."""
+async def _read_limited(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:
+    """Drain the pipe even after reaching the in-memory limit."""
+    data = bytearray()
+    truncated = False
+    while chunk := await stream.read(_CHUNK):
+        remaining = limit - len(data)
+        if len(chunk) > remaining:
+            truncated = True
+        data.extend(chunk[:remaining])
+    return bytes(data), truncated
+
+
+async def _run_audio_tool(*args: str, timeout_seconds: float, max_bytes: int) -> tuple[bytes, bool]:
     proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            async with asyncio.TaskGroup() as group:
+                output = group.create_task(_read_limited(proc.stdout, max_bytes))
+                errors = group.create_task(_read_limited(proc.stderr, 4096))
+            code = await proc.wait()
+    except BaseException:
+        # Cancellation stops the readers, not the child. Drain both pipes before reaping it.
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+        await proc.communicate()
+        raise
+    if code != 0:
+        detail = errors.result()[0].decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"{args[0]} failed: {detail}")
+    return output.result()
+
+
+async def probe_duration_ms(path: str, *, ffprobe_path: str, timeout_seconds: float) -> int:
+    """Длительность файла в миллисекундах (ffprobe). Raises on failure."""
+    out, _ = await _run_audio_tool(
         ffprobe_path,
         "-v",
         "error",
@@ -27,13 +64,9 @@ async def probe_duration_ms(path: str, *, ffprobe_path: str) -> int:
         "-of",
         "default=noprint_wrappers=1:nokey=1",
         path,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        timeout_seconds=timeout_seconds,
+        max_bytes=4096,
     )
-    out, err = await proc.communicate()
-    if proc.returncode != 0:
-        detail = err.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"ffprobe failed: {detail}")
     lines = out.decode("ascii", errors="ignore").strip().splitlines()
     if not lines:
         raise RuntimeError("ffprobe returned no duration.")
@@ -44,6 +77,7 @@ async def decode_mono_pcm(
     path: str,
     *,
     ffmpeg_path: str,
+    timeout_seconds: float,
     sample_rate: int,
     max_bytes: int = _MAX_WAVEFORM_PCM_BYTES,
 ) -> tuple[bytes, bool]:
@@ -52,7 +86,7 @@ async def decode_mono_pcm(
     Возвращает ``(pcm, truncated)``, где ``truncated`` означает, что вход был
     длиннее ``max_bytes`` и PCM обрезан.
     """
-    proc = await asyncio.create_subprocess_exec(
+    return await _run_audio_tool(
         ffmpeg_path,
         "-v",
         "error",
@@ -67,33 +101,9 @@ async def decode_mono_pcm(
         "-ar",
         str(sample_rate),
         "pipe:1",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        timeout_seconds=timeout_seconds,
+        max_bytes=max_bytes,
     )
-    assert proc.stdout is not None
-    chunks: list[bytes] = []
-    total = 0
-    truncated = False
-    while True:
-        chunk = await proc.stdout.read(_CHUNK)
-        if not chunk:
-            break
-        if total + len(chunk) > max_bytes:
-            truncated = True
-            chunk = chunk[: max_bytes - total]
-        chunks.append(chunk)
-        total += len(chunk)
-        if total >= max_bytes:
-            break
-    # Досчитываем stdout, чтобы ffmpeg не заблокировался на заполненном пайпе.
-    while await proc.stdout.read(_CHUNK):
-        pass
-    err = await proc.stderr.read()
-    code = await proc.wait()
-    if code != 0:
-        detail = err.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"ffmpeg failed: {detail}")
-    return b"".join(chunks), truncated
 
 
 def pcm_duration_ms(pcm: bytes, sample_rate: int) -> int:
@@ -136,6 +146,7 @@ async def extract_audio_meta(
     *,
     ffmpeg_path: str,
     ffprobe_path: str,
+    timeout_seconds: float,
     sample_rate: int,
     bar_count: int,
 ) -> tuple[int, list[int] | None]:
@@ -148,9 +159,12 @@ async def extract_audio_meta(
         path,
         ffmpeg_path=ffmpeg_path,
         sample_rate=sample_rate,
+        timeout_seconds=timeout_seconds,
     )
     if truncated:
-        duration_ms = await probe_duration_ms(path, ffprobe_path=ffprobe_path)
+        duration_ms = await probe_duration_ms(
+            path, ffprobe_path=ffprobe_path, timeout_seconds=timeout_seconds
+        )
     else:
         duration_ms = pcm_duration_ms(pcm, sample_rate)
     waveform = rms_envelope_from_pcm(pcm, bar_count) if pcm else None

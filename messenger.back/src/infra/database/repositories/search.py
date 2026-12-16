@@ -143,10 +143,12 @@ class SqlAlchemyMessageSearchRepository:
 
     def _text_match_clause(self, query: str):
         ts_query = self._ts_query(query)
+        # Only the surrounding wildcards belong to the ILIKE pattern.
+        literal = query.replace("/", "//").replace("%", "/%").replace("_", "/_")
         return or_(
             MessageOrm.search_vector.op("@@")(ts_query),
             MessageOrm.search_text.op("%")(query),
-            MessageOrm.search_text.ilike(f"%{query}%"),
+            MessageOrm.search_text.ilike(f"%{literal}%", escape="/"),
         )
 
     def _rank_expr(self, criteria: MessageSearchCriteria):

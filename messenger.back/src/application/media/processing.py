@@ -50,14 +50,16 @@ async def _download_to_tempfile(
     *,
     key: str,
     suffix: str,
+    timeout_seconds: float,
 ) -> str:
     fd, path = tempfile.mkstemp(suffix=suffix)
     try:
-        with os.fdopen(fd, "wb") as handle:
-            async for chunk in storage.download_stream(key):
-                handle.write(chunk)
+        async with asyncio.timeout(timeout_seconds):
+            with os.fdopen(fd, "wb") as handle:
+                async for chunk in storage.download_stream(key):
+                    handle.write(chunk)
         return path
-    except Exception:
+    except BaseException:
         os.unlink(path)
         raise
 
@@ -70,7 +72,9 @@ async def _build_audio_meta(
     settings: MediaConfig,
 ) -> dict:
     suffix = _AUDIO_EXTENSION.get(content_type, ".bin")
-    path = await _download_to_tempfile(storage, key=key, suffix=suffix)
+    path = await _download_to_tempfile(
+        storage, key=key, suffix=suffix, timeout_seconds=settings.download_timeout_seconds
+    )
     try:
         ffprobe = settings.ffprobe_path or "ffprobe"
         ffmpeg = settings.ffmpeg_path or "ffmpeg"
@@ -80,6 +84,7 @@ async def _build_audio_meta(
             ffprobe_path=ffprobe,
             sample_rate=settings.waveform_sample_rate,
             bar_count=settings.waveform_bars,
+            timeout_seconds=settings.ffmpeg_timeout_seconds,
         )
         return build_audio_meta(duration_ms=duration_ms, waveform=waveform)
     finally:
@@ -92,7 +97,9 @@ async def _build_video_preview(
     settings: MediaConfig,
 ) -> MediaObject:
     """Keep the original MOV intact and provide a browser-compatible copy."""
-    path = await _download_to_tempfile(storage, key=original.key, suffix=".mov")
+    path = await _download_to_tempfile(
+        storage, key=original.key, suffix=".mov", timeout_seconds=settings.download_timeout_seconds
+    )
     output = path + ".mp4"
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -135,7 +142,7 @@ async def _build_video_preview(
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:
-            async with asyncio.timeout(45):
+            async with asyncio.timeout(settings.ffmpeg_timeout_seconds):
                 await proc.wait()
         finally:
             if proc.returncode is None:
@@ -178,7 +185,8 @@ async def process_uploaded_asset(
         return asset
 
     try:
-        payload = await read_object_prefix(storage, key=original.key)
+        async with asyncio.timeout(settings.download_timeout_seconds):
+            payload = await read_object_prefix(storage, key=original.key)
     except Exception:
         asset.mark_rejected(reason="Unable to read uploaded object.", code="storage_read_failed")
         inc_upload_scan_failure()
