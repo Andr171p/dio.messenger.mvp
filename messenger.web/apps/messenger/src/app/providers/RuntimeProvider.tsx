@@ -171,6 +171,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         ui.setSearchPanelOpen(false);
         queries.clear();
       },
+      onMembershipChanged: (conversationId) => {
+        void queries.invalidateQueries({
+          queryKey: ["conversation-members", accountKey, conversationId],
+        });
+        void queries.invalidateQueries({
+          queryKey: ["conversation-presence", conversationId],
+        });
+      },
       http,
       wsBaseUrl: wsBase.href,
     });

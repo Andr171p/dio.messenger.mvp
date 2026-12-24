@@ -91,9 +91,11 @@ function ConversationComposer({
   const [pickerMode, setPickerMode] = useState<"mention" | "ticket" | null>(null);
   const [pickerQuery, setPickerQuery] = useState("");
   const [tool, setTool] = useState<ComposerTool | null>(null);
+  const [focusPopupSearch, setFocusPopupSearch] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hoverOpened = useRef(false);
+  const dismissedInlineCaret = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [draftText, setDraftText] = useState("");
@@ -142,10 +144,47 @@ function ConversationComposer({
       draftReply: {
         localId: source.localId,
         serverId: source.serverId,
-        preview: source.content,
+        preview: source.deletedAt ? "Сообщение удалено" : source.content,
       },
     };
   }, [db, accountKey, conversationId, threadId]);
+
+  const liveReplyTarget = useLiveQuery(async () => {
+    if (!db || !reply) return null;
+    if (reply.localId) {
+      const byLocal = await db.messages.get(reply.localId);
+      if (byLocal) return byLocal;
+    }
+    if (reply.serverId && accountKey) {
+      return (
+        (await db.messages
+          .where("serverId")
+          .equals(reply.serverId)
+          .filter((m) => m.accountKey === accountKey)
+          .first()) ?? null
+      );
+    }
+    return null;
+  }, [db, accountKey, reply?.localId, reply?.serverId]);
+
+  const replyTargetDeleted = Boolean(liveReplyTarget?.deletedAt);
+  const effectiveReplyPreview = replyTargetDeleted
+    ? "Сообщение удалено"
+    : liveReplyTarget?.content || reply?.preview || undefined;
+  const effectiveReplyQuote = replyTargetDeleted ? undefined : reply?.quoteText;
+
+  const editingMessage = useLiveQuery(
+    async () =>
+      db && editingId ? ((await db.messages.get(editingId)) ?? null) : undefined,
+    [db, editingId],
+  );
+  useEffect(() => {
+    if (!editingId || editingMessage === undefined) return;
+    if (!editingMessage || editingMessage.deletedAt) {
+      setEditing(null);
+      setText(draftText);
+    }
+  }, [editingId, editingMessage, setEditing, draftText]);
 
   const previousReply = useRef(reply);
   useEffect(() => {
@@ -321,8 +360,8 @@ function ConversationComposer({
             ? {
                 replyToLocalId: reply.localId,
                 replyToId: reply.serverId,
-                replyPreview: reply.preview,
-                quoteText: reply.quoteText,
+                replyPreview: effectiveReplyPreview,
+                quoteText: effectiveReplyQuote,
               }
             : {}),
         });
@@ -575,8 +614,10 @@ function ConversationComposer({
           ? {
               replyToLocalId: currentReply.localId,
               replyToId: currentReply.serverId,
-              replyPreview: currentReply.preview,
-              quoteText: currentReply.quoteText,
+              replyPreview: replyTargetDeleted
+                ? "Сообщение удалено"
+                : (liveReplyTarget?.content || currentReply.preview || undefined),
+              quoteText: replyTargetDeleted ? undefined : currentReply.quoteText,
             }
           : {}),
       });
@@ -728,8 +769,10 @@ function ConversationComposer({
           ? {
               replyToLocalId: currentReply.localId,
               replyToId: currentReply.serverId,
-              replyPreview: currentReply.preview,
-              quoteText: currentReply.quoteText,
+              replyPreview: replyTargetDeleted
+                ? "Сообщение удалено"
+                : (liveReplyTarget?.content || currentReply.preview || undefined),
+              quoteText: replyTargetDeleted ? undefined : currentReply.quoteText,
             }
           : {}),
       });
@@ -828,6 +871,31 @@ function ConversationComposer({
     clearTimeout(closeTimer.current);
     setPickerMode(null);
     setTool(null);
+    setFocusPopupSearch(false);
+  }
+
+  function syncInlinePicker(el: HTMLTextAreaElement) {
+    if (tool) return;
+    if (editingId || el.selectionStart !== el.selectionEnd) {
+      setPickerQuery("");
+      setPickerMode(null);
+      return;
+    }
+    if (dismissedInlineCaret.current === el.selectionStart) {
+      return;
+    }
+    dismissedInlineCaret.current = null;
+    const before = el.value.slice(0, el.selectionStart);
+    if (/(?:^|\s)@[\p{L}\p{N}_.-]*$/u.test(before)) {
+      setPickerQuery(before);
+      setPickerMode("mention");
+    } else if (/(?:^|\s)#[\p{L}\p{N}_-]*$/u.test(before)) {
+      setPickerQuery(before);
+      setPickerMode("ticket");
+    } else {
+      setPickerQuery("");
+      setPickerMode(null);
+    }
   }
 
   useEffect(() => {
@@ -845,18 +913,24 @@ function ConversationComposer({
   function openTool(next: ComposerTool, hover: boolean) {
     clearTimeout(closeTimer.current);
     hoverOpened.current = hover;
+    setFocusPopupSearch(!hover);
     setTool(next);
     setPickerMode(next === "mention" || next === "ticket" ? next : null);
   }
 
   function activateTool(next: ComposerTool, event: React.MouseEvent) {
-    openTool(next, event.detail > 0 && window.matchMedia("(hover: hover)").matches);
-    if (event.detail === 0) {
+    openTool(next, false);
+    if (next === "mention" || next === "ticket" || event.detail === 0) {
+      const selector =
+        next === "mention" || next === "ticket"
+          ? "[data-composer-popup] input"
+          : "[data-composer-popup] input, [data-composer-popup] button";
+      rootRef.current
+        ?.querySelector<HTMLElement>(selector)
+        ?.focus({ preventScroll: true });
       requestAnimationFrame(() =>
         rootRef.current
-          ?.querySelector<HTMLElement>(
-            "[data-composer-popup] input, [data-composer-popup] button",
-          )
+          ?.querySelector<HTMLElement>(selector)
           ?.focus({ preventScroll: true }),
       );
     }
@@ -943,6 +1017,9 @@ function ConversationComposer({
         if (event.key === "Escape" && (tool || pickerMode)) {
           event.preventDefault();
           event.stopPropagation();
+          if (!tool && pickerMode) {
+            dismissedInlineCaret.current = inputRef.current?.selectionStart ?? null;
+          }
           closeTools();
           inputRef.current?.focus({ preventScroll: true });
         }
@@ -952,9 +1029,12 @@ function ConversationComposer({
         <div className={styles.replyBar}>
           <Icon name="reply" size={16} />
           <span className={styles.replyText}>
-            {reply.quoteText
-              ? `«${reply.quoteText}»`
-              : maskSpoilers(reply.preview ?? "")}
+            {replyTargetDeleted
+              ? "Сообщение удалено"
+              : reply.quoteText
+                ? `«${reply.quoteText}»`
+                : maskSpoilers((effectiveReplyPreview ?? "").trim()) ||
+                  "К исходному сообщению"}
           </span>
           <IconButton
             icon="close"
@@ -990,10 +1070,40 @@ function ConversationComposer({
             http={http}
             query={tool ? "" : pickerQuery}
             showSearch={!!tool}
+            autoFocusSearch={!!tool && focusPopupSearch}
             onPick={(token, id) => {
               if (pickerMode === "mention") {
-                replaceSelection(token + " ", /@[\p{L}\p{N}_.-]*$/u);
-                setMentions((current) => ({ ...current, [token]: id }));
+                const input = inputRef.current;
+                const selEnd = input?.selectionEnd ?? text.length;
+                let selStart = input?.selectionStart ?? selEnd;
+                if (!tool) {
+                  selStart -=
+                    /@[\p{L}\p{N}_.-]*$/u.exec(text.slice(0, selStart))?.[0].length ??
+                    0;
+                }
+                const remainingText = text.slice(0, selStart) + " " + text.slice(selEnd);
+                const activeMentions = new Set(
+                  remainingText
+                    .match(/@[\p{L}\p{N}_.-]+/gu)
+                    ?.map((h) => h.replace(/[.-]+$/, "").toLowerCase()),
+                );
+                // Email-derived handles can coincide across domains. Never silently
+                // replace the first mention's recipient when picking the second.
+                const collision = Object.entries(mentions).some(
+                  ([handle, recipient]) =>
+                    recipient !== id &&
+                    activeMentions.has(handle.toLowerCase()) &&
+                    handle.toLowerCase() === token.toLowerCase(),
+                );
+                const handle = collision ? token + "-" + id.slice(0, 8) : token;
+                if (!tool) {
+                  replaceSelection(handle + " ", /@[\p{L}\p{N}_.-]*$/u);
+                } else {
+                  const caret = input?.selectionStart ?? text.length;
+                  const prefix = caret > 0 && !/\s/u.test(text[caret - 1]!) ? " " : "";
+                  replaceSelection(prefix + handle + " ");
+                }
+                setMentions((current) => ({ ...current, [handle]: id }));
               } else {
                 if (!tool) replaceSelection("", /#[\p{L}\p{N}_-]*$/u);
                 setAttachments((items) =>
@@ -1134,16 +1244,24 @@ function ConversationComposer({
             onPaste={pasteFiles}
             onChange={(e) => {
               const value = e.target.value;
-              const before = value.slice(0, e.target.selectionStart);
               updateText(value);
-              setPickerQuery(before);
+              dismissedInlineCaret.current = null;
               setTool(null);
+              setFocusPopupSearch(false);
               hoverOpened.current = false;
-              if (/(?:^|\s)@[\p{L}\p{N}_.-]*$/u.test(before) && !editingId)
-                setPickerMode("mention");
-              else if (/(?:^|\s)#[\p{L}\p{N}_-]*$/u.test(before) && !editingId)
-                setPickerMode("ticket");
-              else setPickerMode(null);
+              syncInlinePicker(e.currentTarget);
+            }}
+            onClick={(e) => syncInlinePicker(e.currentTarget)}
+            onSelect={(e) => syncInlinePicker(e.currentTarget)}
+            onKeyUp={(e) => {
+              if (
+                e.key === "Escape" ||
+                e.key === "Enter" ||
+                (pickerMode && (e.key === "ArrowDown" || e.key === "ArrowUp"))
+              ) {
+                return;
+              }
+              syncInlinePicker(e.currentTarget);
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;

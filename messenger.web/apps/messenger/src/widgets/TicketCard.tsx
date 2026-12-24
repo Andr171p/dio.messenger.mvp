@@ -3,7 +3,7 @@ import { Icon } from "@dio/messenger-ui";
 import { useQuery } from "@tanstack/react-query";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { getDeskTicketUrl } from "../app/runtimeConfig.js";
-import { useDirectoryProfiles } from "../features/read/useConversationMembers.js";
+import { useProfiles, userLabel } from "../features/conversation/profiles.js";
 import { useUiStore } from "../stores/uiStore.js";
 import { TicketPriority, TicketStatus } from "./TicketDetails.js";
 import styles from "./TicketCard.module.css";
@@ -41,9 +41,13 @@ export function TicketCard({
     preview.isError || preview.data?.access === "denied" ? undefined : preview.data;
   const ticketNumber = data?.number || number;
   const name = ticketNumber || "Заявка";
-  const profile = useDirectoryProfiles(!!data?.assigneeId && !data.assigneeDisplayName);
+  const profiles = useProfiles(
+    data?.assigneeId && !data.assigneeDisplayName ? [data.assigneeId] : [],
+  );
+  const assigneeProfile = data?.assigneeId ? profiles.get(data.assigneeId) : undefined;
   const assignee =
-    data?.assigneeDisplayName || (data?.assigneeId && profile.data?.[data.assigneeId]);
+    data?.assigneeDisplayName ||
+    (assigneeProfile ? userLabel(assigneeProfile) : undefined);
   const deskUrl =
     data?.access === "full" && ticketNumber
       ? getDeskTicketUrl(ticketNumber)

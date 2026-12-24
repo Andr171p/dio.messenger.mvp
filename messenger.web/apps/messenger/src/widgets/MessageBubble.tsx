@@ -1,13 +1,18 @@
-import { useProfiles } from "../features/conversation/profiles.js";
+import {
+  mentionHandle,
+  useProfiles,
+  userLabel,
+} from "../features/conversation/profiles.js";
 import {
   deleteMessage,
+  readMessageBlocks,
   retryMessageMediaUploads,
   toggleReaction,
   type ContentBlock,
   type LocalMessage,
 } from "@dio/messenger-core";
 import { Badge, Icon } from "@dio/messenger-ui";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { useUiStore } from "../stores/uiStore.js";
 import { MessageMedia } from "./MessageMedia.js";
@@ -25,14 +30,15 @@ function formatClock(ts: number): string {
   }).format(ts);
 }
 
-export function MessageBubble(props: {
+export const MessageBubble = memo(function MessageBubble(props: {
   message: LocalMessage;
+  authorDisplayName?: string;
   status: string;
-  blocks: ContentBlock[];
   grouped?: boolean;
-  openMenu: (e: React.MouseEvent | React.KeyboardEvent) => void;
+  onOpenMenu: (e: React.MouseEvent | React.KeyboardEvent, message: LocalMessage) => void;
   onPreview: (media: MediaSelection) => void;
   replyPreview?: string;
+  replyTargetDeleted?: boolean;
   receiptCount?: { seen: number; total: number; delivered: boolean };
   db: ReturnType<typeof useRuntime>["db"];
   accountKey: string | null;
@@ -41,7 +47,13 @@ export function MessageBubble(props: {
   readOnly?: boolean;
   sync: ReturnType<typeof useRuntime>["sync"];
 }) {
-  const { message, status, blocks, grouped } = props;
+  const { message, status, grouped, onOpenMenu, onPreview } = props;
+  const authorDisplayName = props.authorDisplayName ?? message.authorDisplayName;
+  const { content, contentBlocks, deletedAt } = message;
+  const blocks = useMemo(
+    () => (deletedAt ? [] : readMessageBlocks({ content, contentBlocks })),
+    [contentBlocks, content, deletedAt],
+  );
   const { media } = useRuntime();
   const hasVisualMedia = blocks.some(
     (b) =>
@@ -63,7 +75,11 @@ export function MessageBubble(props: {
     (hasPendingUpload && message.sendStatus === "failed");
   const footerStatus = suppressFooterBadge ? "" : status;
   const handleCancelUpload =
-    message.isOutgoing && !message.serverId && props.db && props.accountKey && props.userId
+    message.isOutgoing &&
+    !message.serverId &&
+    props.db &&
+    props.accountKey &&
+    props.userId
       ? () => {
           void deleteMessage(props.db!, props.accountKey!, {
             conversationId: props.conversationId,
@@ -86,13 +102,20 @@ export function MessageBubble(props: {
           });
         }
       : undefined;
-  const mentionedUsers = useProfiles(message.mentions ?? []);
+  const originalAuthorId = message.forwardedFrom?.authorId;
+  const mentionedUsers = useProfiles([...(message.mentions ?? []), originalAuthorId]);
+  const originalAuthor = originalAuthorId && mentionedUsers.get(originalAuthorId);
   function resolveMention(handle: string) {
-    const candidates = [...mentionedUsers.values()].filter(
-      (user) =>
-        "@" + (user.username?.trim() || user.email?.split("@")[0])?.toLowerCase() ===
-        handle.toLowerCase(),
-    );
+    const candidates = [...mentionedUsers.values()].filter((user) => {
+      if (!message.mentions?.includes(user.id)) return false;
+      const base = "@" + mentionHandle(user).toLowerCase();
+      const qualified = base + "-" + user.id.slice(0, 8);
+      if (handle.toLowerCase() === qualified) return true;
+      return (
+        handle.toLowerCase() === base &&
+        !message.content.toLowerCase().includes(qualified)
+      );
+    });
     const user = candidates.length === 1 ? candidates[0] : undefined;
     return user ? () => useUiStore.getState().setMentionProfile(user.id) : undefined;
   }
@@ -108,11 +131,35 @@ export function MessageBubble(props: {
   const press = useRef<
     { timer: ReturnType<typeof setTimeout>; x: number; y: number } | undefined
   >(undefined);
+  const suppressClickRef = useRef(false);
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = undefined;
   };
   useEffect(() => cancelPress, []);
+  const handlePreviewMedia = useCallback(
+    (
+      file: Pick<MediaSelection, "filename" | "contentType">,
+      assetId: string,
+    ) => {
+      onPreview({
+        ...file,
+        assetId,
+        messageId: message.serverId,
+        conversationId: props.conversationId,
+        authorName: message.isOutgoing ? "Вы" : (authorDisplayName ?? "Участник"),
+        sentAt: message.createdAt,
+      });
+    },
+    [
+      onPreview,
+      message.serverId,
+      message.isOutgoing,
+      message.createdAt,
+      props.conversationId,
+      authorDisplayName,
+    ],
+  );
   const seen = props.receiptCount?.seen ?? 0;
   const read = seen > 0 || message.deliveryStatus === "read";
   const delivered =
@@ -171,10 +218,19 @@ export function MessageBubble(props: {
       ].join(" ")}
       tabIndex={0}
       aria-keyshortcuts="Shift+F10"
-      onContextMenu={props.openMenu}
+      onContextMenu={(event) => onOpenMenu(event, message)}
+      onClickCapture={(event) => {
+        if (suppressClickRef.current) {
+          suppressClickRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onPointerDown={(event) => {
+        suppressClickRef.current = false;
         if (
           event.pointerType !== "touch" ||
+          !event.isPrimary ||
           (event.target instanceof Element && event.target.closest("button, a"))
         )
           return;
@@ -186,6 +242,8 @@ export function MessageBubble(props: {
           y,
           timer: setTimeout(() => {
             cancelPress();
+            suppressClickRef.current = true;
+            window.getSelection()?.removeAllRanges();
             target.dispatchEvent(
               new MouseEvent("contextmenu", {
                 bubbles: true,
@@ -194,7 +252,7 @@ export function MessageBubble(props: {
                 clientY: y,
               }),
             );
-          }, 550),
+          }, 480),
         };
       }}
       onPointerMove={(event) => {
@@ -207,12 +265,12 @@ export function MessageBubble(props: {
       onPointerLeave={cancelPress}
       onKeyDown={(event) => {
         if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu")
-          props.openMenu(event);
+          onOpenMenu(event, message);
       }}
     >
       {ticketsOnly && !message.isOutgoing && !grouped ? (
         <span className={styles.ticketSender}>
-          {message.authorDisplayName ?? "Участник"}
+          {authorDisplayName ?? "Участник"}
         </span>
       ) : null}
       {ticketsOnly ? attachments : null}
@@ -231,15 +289,14 @@ export function MessageBubble(props: {
       >
         {!ticketsOnly && !message.isOutgoing && !message.deletedAt && !grouped ? (
           <span className={styles.author}>
-            {message.authorDisplayName ?? "Участник"}
+            {authorDisplayName ?? "Участник"}
           </span>
         ) : null}
         {message.forwardedFrom && !message.deletedAt ? (
           <span className={styles.forwarded}>
-            Переслано
-            {message.forwardedFrom.text
-              ? ` · ${maskSpoilers(message.forwardedFrom.text).slice(0, 80)}`
-              : ""}
+            {originalAuthor
+              ? `Переслано от: ${userLabel(originalAuthor)}`
+              : "Переслано"}
           </span>
         ) : null}
         {message.replyToId && !message.deletedAt ? (
@@ -250,11 +307,13 @@ export function MessageBubble(props: {
               useUiStore.getState().setMessageTarget({ id: message.replyToId! })
             }
           >
-            {message.quoteText
-              ? `«${message.quoteText}»`
-              : maskSpoilers(
-                  props.replyPreview ?? message.replyPreview ?? "К исходному сообщению",
-                )}
+            {props.replyTargetDeleted
+              ? "Сообщение удалено"
+              : message.quoteText
+                ? `«${message.quoteText}»`
+                : maskSpoilers(
+                    (props.replyPreview || message.replyPreview || "").trim(),
+                  ) || "К исходному сообщению"}
           </button>
         ) : null}
         {!message.deletedAt ? (
@@ -266,18 +325,7 @@ export function MessageBubble(props: {
               userId={props.userId}
               readOnly={props.readOnly}
               question={message.content}
-              onPreview={(assetId, file) =>
-                props.onPreview({
-                  ...file,
-                  assetId,
-                  messageId: message.serverId,
-                  conversationId: props.conversationId,
-                  authorName: message.isOutgoing
-                    ? "Вы"
-                    : (message.authorDisplayName ?? "Участник"),
-                  sentAt: message.createdAt,
-                })
-              }
+              onPreview={(assetId, file) => handlePreviewMedia(file, assetId)}
             />
           ) : (
             !ticketsOnly && (
@@ -288,18 +336,7 @@ export function MessageBubble(props: {
                 messageError={message.sendError}
                 onCancelUpload={handleCancelUpload}
                 onRetryUpload={handleRetryUpload}
-                onPreview={(assetId, media) =>
-                  props.onPreview({
-                    ...media,
-                    assetId,
-                    messageId: message.serverId,
-                    conversationId: props.conversationId,
-                    authorName: message.isOutgoing
-                      ? "Вы"
-                      : (message.authorDisplayName ?? "Участник"),
-                    sentAt: message.createdAt,
-                  })
-                }
+                onPreview={handlePreviewMedia}
               />
             )
           )
@@ -353,7 +390,7 @@ export function MessageBubble(props: {
       {!ticketsOnly ? attachments : null}
     </div>
   );
-}
+});
 
 function MessageBody({
   blocks,
@@ -371,8 +408,8 @@ function MessageBody({
   onCancelUpload?: () => void;
   onRetryUpload?: () => void;
   onPreview: (
-    assetId: string,
     media: Pick<MediaSelection, "filename" | "contentType">,
+    assetId: string,
   ) => void;
 }) {
   const mediaBlocks = blocks.filter((block) => block.type === "media");
@@ -422,7 +459,7 @@ function MessageBody({
               messageError={messageError}
               onCancelUpload={onCancelUpload}
               onRetryUpload={onRetryUpload}
-              onPreview={(media) => onPreview(block.assetId, media)}
+              onPreview={onPreview}
             />
           );
         }

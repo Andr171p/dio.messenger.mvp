@@ -9,6 +9,7 @@ import type { MessengerDatabase } from "../storage/database.js";
 import { HttpClient, HttpError } from "../transport/httpClient.js";
 import { reconcileSendAck } from "../sync/reconcileAck.js";
 import { computeBackoffMs } from "./backoff.js";
+import { finishMutation, rejectMutation } from "./messageMutation.js";
 
 const LOCK_NAME = "dio-messenger-outbox";
 
@@ -28,11 +29,15 @@ interface ServerMessageDTO {
   createdSeq: number;
   eventSeq: number;
   revision: number;
+  content?: unknown;
+  editedAt?: string | number | null;
+  deletedAt?: string | number | null;
 }
 
 export class OutboxProcessor {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private flushAgain = false;
   private stopRequested = false;
 
   constructor(private readonly deps: OutboxProcessorDeps) {}
@@ -59,13 +64,24 @@ export class OutboxProcessor {
   }
 
   async flush(): Promise<void> {
-    if (this.running || this.stopRequested || this.deps.canFlush?.() === false) return;
+    if (this.stopRequested || this.deps.canFlush?.() === false) return;
+    if (this.running) {
+      this.flushAgain = true;
+      return;
+    }
 
     const run = async () => {
       if (this.running || this.stopRequested) return;
       this.running = true;
       try {
-        await this.processDueItems();
+        do {
+          this.flushAgain = false;
+          await this.processDueItems();
+        } while (
+          this.flushAgain &&
+          !this.stopRequested &&
+          this.deps.canFlush?.() !== false
+        );
       } finally {
         this.running = false;
         this.deps.onFlush?.();
@@ -193,10 +209,28 @@ export class OutboxProcessor {
           return;
         }
 
-        await this.deps.db.messages
-          .where("[accountKey+clientMessageId]")
-          .equals([this.deps.accountKey, clientMessageId])
-          .modify({ sendStatus: "sending" });
+        const readyToSend = await this.deps.db.transaction(
+          "rw",
+          this.deps.db.messages,
+          this.deps.db.outbox,
+          async () => {
+            const currentOutbox = await this.deps.db.outbox.get(id);
+            if (!currentOutbox) return false;
+            const local = await this.deps.db.messages
+              .where("[accountKey+clientMessageId]")
+              .equals([this.deps.accountKey, clientMessageId])
+              .first();
+            if (!local || local.deletedAt || local.cancelPending) {
+              await this.deps.db.outbox.delete(id);
+              return false;
+            }
+            await this.deps.db.messages.update(local.localId, {
+              sendStatus: "sending",
+            });
+            return true;
+          },
+        );
+        if (!readyToSend) return;
 
         const blocks = toWireBlocks(parsedBlocks);
 
@@ -209,7 +243,12 @@ export class OutboxProcessor {
         if (resolvedReply) body.replyToId = resolvedReply;
         if (mentions?.length) body.mentions = mentions;
         if (mentionAll) body.mentionAll = true;
-        if (forwardedFrom) body.forwardedFrom = forwardedFrom;
+        if (forwardedFrom) {
+          body.forwardedFrom = {
+            conversationId: forwardedFrom.conversationId,
+            messageId: forwardedFrom.messageId,
+          };
+        }
         if (quoteText) {
           body.quoteText = quoteText;
         }
@@ -226,49 +265,57 @@ export class OutboxProcessor {
           clientMessageId: dto.clientMessageId,
           createdSeq: dto.createdSeq,
           eventSeq: dto.eventSeq,
+          content: dto.content,
         };
 
         await reconcileSendAck(this.deps.db, this.deps.accountKey, ack, id);
+
+        const localAfterAck = await this.deps.db.messages
+          .where("[accountKey+clientMessageId]")
+          .equals([this.deps.accountKey, ack.clientMessageId])
+          .first();
+        if (
+          localAfterAck?.pendingDeleteId &&
+          !this.stopRequested &&
+          this.deps.canFlush?.() !== false
+        ) {
+          await this.processItem(localAfterAck.pendingDeleteId, Date.now());
+        }
       } else if (item.type === "message.edit" && item.command.type === "message.edit") {
-        const { conversationId, messageId, content, blocksJson } = item.command.payload;
-        await this.deps.http.request(
+        const {
+          conversationId,
+          messageId,
+          content,
+          blocksJson,
+          expectedRevision,
+        } = item.command.payload;
+        const parsedBlocks = blocksJson
+          ? extractBlocks({ blocks: JSON.parse(blocksJson) as unknown })
+          : [];
+        const blocks = toWireBlocks(
+          parsedBlocks.length ? parsedBlocks : parseComposerContent(content),
+        );
+        const dto = await this.deps.http.request<ServerMessageDTO | undefined>(
           `/v1/conversations/${conversationId}/messages/${messageId}`,
           {
             method: "PATCH",
             json: {
-              blocks: blocksJson
-                ? JSON.parse(blocksJson)
-                : parseComposerContent(content),
+              blocks,
+              expectedRevision,
             },
           },
         );
-        await this.deps.db.outbox.delete(id);
+        await finishMutation(this.deps.db, item, { accepted: true, message: dto });
       } else if (
         item.type === "message.delete" &&
         item.command.type === "message.delete"
       ) {
-        const { conversationId, messageId, localId, previousContent } =
-          item.command.payload;
-        try {
-          await this.deps.http.request(
-            `/v1/conversations/${conversationId}/messages/${messageId}`,
-            { method: "DELETE" },
-          );
-          await this.deps.db.outbox.delete(id);
-        } catch (error) {
-          if (
-            error instanceof HttpError &&
-            (error.status === 403 || error.status === 404)
-          ) {
-            await this.deps.db.messages.update(localId, {
-              deletedAt: undefined,
-              content: previousContent,
-            });
-            await this.deps.db.outbox.delete(id);
-            return;
-          }
-          throw error;
-        }
+        const { conversationId, messageId } = item.command.payload;
+        const dto = await this.deps.http.request<ServerMessageDTO | undefined>(
+          `/v1/conversations/${conversationId}/messages/${messageId}`,
+          { method: "DELETE" },
+        );
+        await finishMutation(this.deps.db, item, { accepted: true, message: dto });
       } else if (
         (item.type === "reaction.toggle" ||
           item.type === "reaction.add" ||
@@ -336,25 +383,33 @@ export class OutboxProcessor {
         [400, 403, 404, 409, 410, 413, 422].includes(error.status)
       ) {
         this.deps.onFailure?.("outbox_rejected");
+        if (
+          item.command.type === "message.edit" ||
+          item.command.type === "message.delete"
+        ) {
+          await rejectMutation(this.deps.db, this.deps.http, item);
+          return;
+        }
         if (item.command.type === "message.send") {
-          await this.deps.db.messages
+          const local = await this.deps.db.messages
             .where("[accountKey+clientMessageId]")
             .equals([this.deps.accountKey, item.command.payload.clientMessageId])
-            .modify({
+            .first();
+          if (local?.cancelPending) {
+            await this.deps.db.messages.delete(local.localId);
+          } else if (local && !local.deletedAt) {
+            await this.deps.db.messages.update(local.localId, {
               sendStatus: "failed",
               sendError:
-                error.status === 404 && item.command.payload.replyToId
+                error.status === 404 &&
+                (item.command.payload.replyToId ||
+                  item.command.payload.forwardedFrom)
                   ? "Исходное сообщение недоступно"
                   : error.status === 422 && item.command.payload.quoteText
                     ? "Цитата не совпадает с исходным сообщением"
                     : "Сервер отклонил отправку",
             });
-        }
-        if (item.command.type === "message.delete") {
-          await this.deps.db.messages.update(item.command.payload.localId, {
-            deletedAt: undefined,
-            content: item.command.payload.previousContent,
-          });
+          }
         }
         await this.deps.db.outbox.update(id, {
           status: "failed",
@@ -370,7 +425,11 @@ export class OutboxProcessor {
         await this.deps.db.messages
           .where("[accountKey+clientMessageId]")
           .equals([this.deps.accountKey, item.command.payload.clientMessageId])
-          .modify({ sendStatus: "retrying" });
+          .modify((msg) => {
+            if (!msg.deletedAt && !msg.cancelPending) {
+              msg.sendStatus = "retrying";
+            }
+          });
       }
 
       await this.deps.db.outbox.update(id, {

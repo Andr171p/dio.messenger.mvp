@@ -16,6 +16,7 @@ export async function applyEvent(
     db.syncCursors,
     db.conversations,
     db.polls,
+    db.outbox,
     async () => {
       if (requireConversation) {
         const conversation = await db.conversations.get(event.conversationId);

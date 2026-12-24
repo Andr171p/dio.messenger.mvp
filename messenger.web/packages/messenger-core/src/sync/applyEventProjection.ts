@@ -1,5 +1,6 @@
 import { projectContent, projectMessage } from "./projectMessage.js";
 import { recomputeConversationPreview } from "../commands/conversationPreview.js";
+import { enqueueDelete, tombstone } from "../commands/deleteMessage.js";
 import type { AccountKey, ConversationEvent } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
 
@@ -56,7 +57,11 @@ export async function applyEventProjection(
         currentUserId,
       );
       const existing = await db.messages.get(message.localId);
-      if (existing && existing.revision > message.revision) return;
+      if (existing?.cancelPending && message.authorId === existing.authorId && message.conversationId === existing.conversationId) {
+        await enqueueDelete(db, message);
+        return;
+      }
+      if (existing && (existing.deletedAt || existing.revision > message.revision)) return;
       const { content, createdAt } = message;
       await db.messages.put({
         ...existing,
@@ -89,27 +94,26 @@ export async function applyEventProjection(
       const row =
         (await db.messages.where("serverId").equals(messageId).first()) ??
         (await db.messages.where("localId").equals(messageId).first());
-      if (!row || row.accountKey !== accountKey) return;
+      if (!row || row.accountKey !== accountKey || row.conversationId !== event.conversationId || row.deletedAt) return;
+      const revision = asNumber(payload.revision) ?? row.revision + 1;
+      if (revision < row.revision || !payload.content) return;
       await db.messages.put({
         ...row,
-        ...projectContent(payload.content ?? payload),
-        revision: asNumber(payload.revision) ?? row.revision + 1,
+        ...projectContent(payload.content),
+        revision,
+        pendingEditId: undefined,
+        sendError: undefined,
       });
+      await recomputeConversationPreview(db, accountKey, event.conversationId);
       break;
     }
     case "message.deleted": {
       const messageId = asString(payload.messageId);
       if (!messageId) return;
       const row = await db.messages.where("serverId").equals(messageId).first();
-      if (!row || row.accountKey !== accountKey) return;
-      await db.messages.put({
-        ...row,
-        deletedAt: Date.now(),
-        contentBlocks: undefined,
-        quoteText: undefined,
-        forwardedFrom: undefined,
-        content: "",
-      });
+      if (!row || row.accountKey !== accountKey || row.conversationId !== event.conversationId) return;
+      if (row.pendingDeleteId) await db.outbox.delete(row.pendingDeleteId);
+      await db.messages.put(tombstone(row));
       await recomputeConversationPreview(db, accountKey, event.conversationId);
       break;
     }
@@ -180,6 +184,41 @@ export async function applyEventProjection(
         isPinned: conv?.isPinned ?? false,
         updatedAt: conv?.updatedAt ?? Date.now(),
       });
+      break;
+    }
+    case "member.removed": {
+      const conv = await db.conversations.get(event.conversationId);
+      if (!conv) return;
+      if (typeof conv.memberCount === "number" && conv.memberCount > 0) {
+        await db.conversations.put({
+          ...conv,
+          memberCount: conv.memberCount - 1,
+        });
+      }
+      break;
+    }
+    case "member.joined": {
+      const conv = await db.conversations.get(event.conversationId);
+      if (!conv) return;
+      const isGuestRole = asString(payload.role) === "guest";
+      const nextMemberCount =
+        typeof conv.memberCount === "number"
+          ? conv.memberCount + 1
+          : conv.memberCount;
+      const nextHasExternal = isGuestRole ? true : conv.hasExternalMembers;
+      const nextIsGuest = isGuestRole ? true : conv.isGuest;
+      if (
+        nextMemberCount !== conv.memberCount ||
+        nextHasExternal !== conv.hasExternalMembers ||
+        nextIsGuest !== conv.isGuest
+      ) {
+        await db.conversations.put({
+          ...conv,
+          memberCount: nextMemberCount,
+          hasExternalMembers: nextHasExternal,
+          isGuest: nextIsGuest,
+        });
+      }
       break;
     }
     default:

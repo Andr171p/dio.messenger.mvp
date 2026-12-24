@@ -1755,6 +1755,8 @@ export interface components {
         EditMessageDTO: {
             /** Blocks */
             blocks: (components["schemas"]["TextBlock"] | components["schemas"]["MediaBlock"] | components["schemas"]["ResourceBlock"])[];
+            /** Expectedrevision */
+            expectedRevision?: number | null;
         };
         /** ForwardedFromRefDTO */
         ForwardedFromRefDTO: {
@@ -1907,6 +1909,8 @@ export interface components {
             conversationId: string;
             /** Meta */
             meta?: (components["schemas"]["ImageMeta"] | components["schemas"]["VideoMeta"] | components["schemas"]["AudioMeta"] | components["schemas"]["DocumentMeta"]) | null;
+            /** Hasthumbnail */
+            hasThumbnail?: boolean;
             /**
              * Createdat
              * Format: date-time
@@ -4043,7 +4047,7 @@ export interface operations {
     get_media_content_v1_media__asset_id__content_get: {
         parameters: {
             query?: {
-                role?: "original" | "preview";
+                role?: "original" | "thumbnail" | "preview";
             };
             header?: never;
             path: {

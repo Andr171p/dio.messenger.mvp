@@ -9,6 +9,7 @@ import {
   type components,
 } from "@dio/messenger-core";
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -26,7 +27,20 @@ type PreviewFile = Pick<
 >;
 type MediaDimensions = { width: number; height: number };
 
-export function MessageMedia({
+const MAX_DIMENSIONS_CACHE = 500;
+const naturalSizeCache = new Map<string, MediaDimensions>();
+
+function rememberNaturalSize(assetId: string, size: MediaDimensions): void {
+  if (!assetId) return;
+  naturalSizeCache.delete(assetId);
+  naturalSizeCache.set(assetId, size);
+  if (naturalSizeCache.size > MAX_DIMENSIONS_CACHE) {
+    const oldest = naturalSizeCache.keys().next().value;
+    if (oldest !== undefined) naturalSizeCache.delete(oldest);
+  }
+}
+
+export const MessageMedia = memo(function MessageMedia({
   assetId,
   presentation,
   localUploadId,
@@ -45,13 +59,21 @@ export function MessageMedia({
   messageError?: string;
   onCancelUpload?: () => void;
   onRetryUpload?: () => void;
-  onPreview: (asset: PreviewFile) => void;
+  onPreview: (asset: PreviewFile, assetId: string) => void;
 }) {
   const { http, media, db, accountKey } = useRuntime();
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState("");
   const [failedSource, setFailedSource] = useState<string>();
-  const [naturalSize, setNaturalSize] = useState<MediaDimensions>();
+  const [measuredSize, setMeasuredSize] = useState<MediaDimensions | undefined>(() =>
+    assetId ? naturalSizeCache.get(assetId) : undefined,
+  );
+  const naturalSize =
+    (assetId ? naturalSizeCache.get(assetId) : undefined) ?? measuredSize;
+  const updateNaturalSize = (size: MediaDimensions) => {
+    if (assetId) rememberNaturalSize(assetId, size);
+    setMeasuredSize(size);
+  };
   const [persistedPreview, setPersistedPreview] = useState<string>();
   const [uploadJob, setUploadJob] = useState<MediaUploadJob | undefined>(() =>
     localUploadId ? media?.getJob(localUploadId) : undefined,
@@ -101,6 +123,8 @@ export function MessageMedia({
     metadata,
     source,
     sourceError,
+    thumbnail,
+    rejectThumbnail,
     contentType: mediaType,
   } = useMediaSource(
     isPendingUpload ? "" : assetId,
@@ -192,7 +216,7 @@ export function MessageMedia({
                   onLoadedMetadata={(event) => {
                     const { videoWidth, videoHeight } = event.currentTarget;
                     if (!dimensions && videoWidth && videoHeight) {
-                      setNaturalSize({ width: videoWidth, height: videoHeight });
+                      updateNaturalSize({ width: videoWidth, height: videoHeight });
                     }
                   }}
                 />
@@ -205,7 +229,7 @@ export function MessageMedia({
                   onLoad={(event) => {
                     const { naturalWidth, naturalHeight } = event.currentTarget;
                     if (!dimensions && naturalWidth && naturalHeight) {
-                      setNaturalSize({ width: naturalWidth, height: naturalHeight });
+                      updateNaturalSize({ width: naturalWidth, height: naturalHeight });
                     }
                   }}
                 />
@@ -375,14 +399,64 @@ export function MessageMedia({
     }
   }
 
+  const meta = asset?.meta;
+  // Early uploads reported 1 × 1 as a placeholder for every image.
+  const dimensions =
+    meta && "width" in meta && (meta.width > 1 || meta.height > 1)
+      ? meta
+      : localMeta?.width && localMeta?.height
+        ? { width: localMeta.width, height: localMeta.height }
+        : naturalSize;
+  const ratio = dimensions ? dimensions.width / dimensions.height : 16 / 10;
+  const frameStyle = {
+    "--visual-width": dimensions
+      ? `clamp(120px, min(${dimensions.width}px, calc(min(480px, 55dvh) * ${ratio})), 460px)`
+      : "320px",
+    aspectRatio: ratio,
+  } as CSSProperties;
+
   if (metadata.isError || asset?.status === "rejected" || asset?.status === "deleted") {
     return <div className={styles.mediaPlaceholder}>Вложение недоступно</div>;
   }
   if (!asset || asset.status !== "ready") {
+    const statusText = `${asset?.filename ?? localMeta?.filename ?? "Вложение"} · ${
+      asset ? "Проверяется" : "Загрузка…"
+    }`;
+    if (presentation === "image" || presentation === "video") {
+      return (
+        <div className={styles.visualMedia} style={frameStyle}>
+          <div
+            className={styles.visualLink}
+            role="status"
+            aria-label={localPreviewUrl ? statusText : undefined}
+          >
+            {localPreviewUrl ? (
+              presentation === "video" ? (
+                <video
+                  src={localPreviewUrl}
+                  preload="metadata"
+                  muted
+                  playsInline
+                  aria-hidden="true"
+                />
+              ) : (
+                <img
+                  src={localPreviewUrl}
+                  alt={asset?.filename ?? localMeta?.filename ?? "Вложение"}
+                  width={dimensions?.width}
+                  height={dimensions?.height}
+                />
+              )
+            ) : (
+              <span className={styles.visualPlaceholder}>{statusText}</span>
+            )}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className={styles.mediaPlaceholder} role="status">
-        {asset?.filename ?? localMeta?.filename ?? "Вложение"} ·{" "}
-        {asset ? "Проверяется" : "Загрузка…"}
+        {statusText}
       </div>
     );
   }
@@ -394,22 +468,7 @@ export function MessageMedia({
     !sourceError &&
     (!source || failedSource !== source);
   if (visual) {
-    const meta = asset.meta;
-    // Early uploads reported 1 × 1 as a placeholder for every image.
-    const dimensions =
-      meta && "width" in meta && (meta.width > 1 || meta.height > 1)
-        ? meta
-        : localMeta?.width && localMeta?.height
-          ? { width: localMeta.width, height: localMeta.height }
-          : naturalSize;
-    const ratio = dimensions ? dimensions.width / dimensions.height : 16 / 10;
-    const frameStyle = {
-      "--visual-width": dimensions
-        ? `clamp(120px, min(${dimensions.width}px, calc(min(480px, 55dvh) * ${ratio})), 460px)`
-        : "320px",
-      aspectRatio: ratio,
-    } as CSSProperties;
-    const effectiveSource = source ?? localPreviewUrl;
+    const effectiveSource = source ?? (thumbnail ? undefined : localPreviewUrl);
     return (
       <div className={styles.visualMedia} style={frameStyle}>
         <button
@@ -420,11 +479,11 @@ export function MessageMedia({
           aria-haspopup="dialog"
           onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
-            onPreview(asset);
+            onPreview(asset, assetId);
           }}
         >
           {effectiveSource ? (
-            video ? (
+            video && !thumbnail ? (
               <video
                 src={effectiveSource}
                 preload="metadata"
@@ -434,7 +493,7 @@ export function MessageMedia({
                 onLoadedMetadata={(event) => {
                   const { videoWidth, videoHeight } = event.currentTarget;
                   if (!dimensions && videoWidth && videoHeight)
-                    setNaturalSize({ width: videoWidth, height: videoHeight });
+                    updateNaturalSize({ width: videoWidth, height: videoHeight });
                 }}
                 onError={() => setFailedSource(effectiveSource)}
               />
@@ -443,14 +502,17 @@ export function MessageMedia({
                 src={effectiveSource}
                 alt={asset.filename}
                 loading="lazy"
+                decoding="async"
                 width={dimensions?.width}
                 height={dimensions?.height}
                 onLoad={(event) => {
                   const { naturalWidth, naturalHeight } = event.currentTarget;
                   if (!dimensions && naturalWidth && naturalHeight)
-                    setNaturalSize({ width: naturalWidth, height: naturalHeight });
+                    updateNaturalSize({ width: naturalWidth, height: naturalHeight });
                 }}
-                onError={() => setFailedSource(effectiveSource)}
+                onError={() =>
+                  thumbnail ? rejectThumbnail() : setFailedSource(effectiveSource)
+                }
               />
             )
           ) : (
@@ -476,7 +538,7 @@ export function MessageMedia({
         onClick={(event) => {
           if (canPreview) {
             event.currentTarget.focus({ preventScroll: true });
-            onPreview(asset);
+            onPreview(asset, assetId);
           } else void openFile(event);
         }}
       >
@@ -491,7 +553,7 @@ export function MessageMedia({
       {openError ? <p role="alert">{openError}</p> : null}
     </div>
   );
-}
+});
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`;

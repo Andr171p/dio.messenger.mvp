@@ -36,6 +36,7 @@ from src.application.messaging.exceptions import (
     MessageContentInvalidError,
     MessageEditWindowExpiredError,
     MessageNotFoundError,
+    MessageRevisionConflictError,
 )
 from src.application.messaging.formatting import visible_formatted_text
 from src.application.messaging.repositories import ConversationEventStore, MessageRepository
@@ -155,7 +156,6 @@ async def send_message(
         with_lock=True,
     )
 
-    base_content = build_message_content(list(command.blocks))
     existing = await message_repository.get_by_client_message_id(
         conversation_id=conversation_id,
         sender_id=actor.user.id,
@@ -170,7 +170,7 @@ async def send_message(
 
     forwarded_snapshot = None
     if command.forwarded_from is not None:
-        forwarded_snapshot = await resolve_forward_snapshot(
+        base_content, forwarded_snapshot = await resolve_forward_snapshot(
             command.forwarded_from,
             dest_conversation_id=conversation.id,
             dest_organization_id=conversation.organization_id,
@@ -179,8 +179,11 @@ async def send_message(
             conversation_repository=conversation_repository,
             membership_repository=membership_repository,
             message_repository=message_repository,
+            media_repository=media_repository,
             policy_repository=policy_repository,
         )
+    else:
+        base_content = build_message_content(list(command.blocks))
     await validate_mentions(
         command,
         conversation_id=conversation.id,
@@ -376,16 +379,24 @@ async def edit_message(
         message_repository=message_repository,
     )
     await ensure_can_send(conversation, membership_repository)
-    _ensure_edit_window(message, config=settings)
+    if message.is_tombstone:
+        raise MessageNotFoundError("Message not found.")
     if "poll" in message.content:
         raise MessageContentInvalidError("Published polls cannot be edited.")
+    if "forwardedFrom" in message.content:
+        raise MessageContentInvalidError("Forwarded messages cannot be edited.")
 
     content = build_message_content(list(command.blocks), config=settings)
-    for key in ("quoteText", "forwardedFrom", "mentions"):
+    for key in ("quoteText", "mentions"):
         if key in message.content:
             content[key] = message.content[key]
-    # Validate only: message_media links создаются при send; повторный link на edit дал бы дубли.
-    await _ensure_media_attachable(
+    if command.expected_revision is not None and command.expected_revision != message.revision:
+        # An identical retry after a lost HTTP response must not create a second revision.
+        if command.expected_revision + 1 == message.revision and message.content == content:
+            return build_message_dto(message)
+        raise MessageRevisionConflictError("The message has changed since editing began.")
+    _ensure_edit_window(message, config=settings)
+    linked_ids = await _ensure_media_attachable(
         blocks=extract_media_blocks(content),
         actor=actor,
         organization_id=conversation.organization_id,
@@ -397,19 +408,26 @@ async def edit_message(
     message.replace_content(content, event_seq=seq)
 
     await message_repository.update(message)
+    await media_repository.sync_message_links(
+        message_id=message.id,
+        asset_ids=linked_ids,
+    )
+    edited_payload: dict[str, Any] = {
+        "messageId": str(message.id),
+        "createdSeq": message.created_seq,
+        "eventSeq": seq,
+        "revision": message.revision,
+        "content": message.content,
+    }
+    if message.edited_at is not None:
+        edited_payload["editedAt"] = message.edited_at.isoformat()
     await event_store.append(
         ConversationEvent(
             conversation_id=conversation.id,
             organization_id=conversation.organization_id,
             seq=seq,
             type="message.edited",
-            payload={
-                "messageId": str(message.id),
-                "createdSeq": message.created_seq,
-                "eventSeq": seq,
-                "revision": message.revision,
-                "content": message.content,
-            },
+            payload=edited_payload,
         )
     )
     await save_events_to_outbox(outbox_store, message)
@@ -438,6 +456,8 @@ async def delete_message(
         message_repository=message_repository,
     )
 
+    if message.is_tombstone:
+        return build_message_dto(message)
     seq = await conversation_repository.allocate_event_seq(conversation.id)
     message.soft_delete(event_seq=seq)
 

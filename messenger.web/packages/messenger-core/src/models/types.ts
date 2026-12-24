@@ -18,6 +18,7 @@ export type OutboxOperationType =
 export interface ForwardedFrom {
   conversationId: string;
   messageId: string;
+  authorId?: string;
   text?: string;
 }
 
@@ -49,6 +50,10 @@ export interface LocalMessage {
   authorId: string;
   authorDisplayName?: string;
   deletedAt?: number;
+  /** Local send cancelled after HTTP dispatch, awaiting a server ID for deletion. */
+  cancelPending?: boolean;
+  pendingEditId?: string;
+  pendingDeleteId?: string;
   reactions?: Record<string, string[]>;
 }
 
@@ -166,6 +171,7 @@ export type OutboxCommandPayload =
         messageId: string;
         content: string;
         expectedRevision: number;
+        previous?: Pick<LocalMessage, "content" | "contentBlocks" | "revision">;
         blocksJson?: string;
       };
     }
@@ -176,6 +182,7 @@ export type OutboxCommandPayload =
         messageId: string;
         localId: string;
         previousContent: string;
+        previous?: Pick<LocalMessage, "contentBlocks" | "quoteText" | "forwardedFrom" | "mentions" | "pollId">;
       };
     }
   | {
@@ -247,6 +254,7 @@ export interface TypingState {
 
 export interface SendMessageAck {
   messageId: string;
+  content?: unknown;
   clientMessageId: string;
   createdSeq: number;
   eventSeq: number;

@@ -1,10 +1,11 @@
-import type { components } from "@dio/messenger-core";
+import { HttpError, type components } from "@dio/messenger-core";
 import { IconButton } from "@dio/messenger-ui";
 import { useQuery } from "@tanstack/react-query";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../app/providers/AuthProvider.js";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
-import { useDirectoryProfiles } from "../features/read/useConversationMembers.js";
+import { useProfiles, userLabel } from "../features/conversation/profiles.js";
 import { downloadMedia } from "./downloadMedia.js";
 import { useMediaSource } from "./useMediaSource.js";
 import styles from "./MediaViewer.module.css";
@@ -34,9 +35,8 @@ export function MediaViewer({
   initial: MediaSelection;
   onClose: () => void;
 }) {
-  const { http } = useRuntime();
+  const { http, db, accountKey } = useRuntime();
   const { session } = useAuth();
-  const profiles = useDirectoryProfiles(true);
   const [selected, setSelected] =
     useState<Pick<MediaSelection, "assetId" | "messageId">>(initial);
   const {
@@ -74,6 +74,30 @@ export function MediaViewer({
           new URLSearchParams({ messageId: selected.messageId! }),
       ),
   });
+  const watchedMessage = useLiveQuery(async () => {
+    if (!db || !accountKey || !selected.messageId) return null;
+    const byServer = await db.messages
+      .where("serverId")
+      .equals(selected.messageId)
+      .filter((m) => m.accountKey === accountKey)
+      .first();
+    if (byServer) return byServer;
+    const byLocal = await db.messages.get(selected.messageId);
+    return byLocal?.accountKey === accountKey ? byLocal : null;
+  }, [db, accountKey, selected.messageId]);
+  const galleryNotFound =
+    !!selected.messageId &&
+    gallery.error instanceof HttpError &&
+    gallery.error.status === 404;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!watchedMessage?.deletedAt && !galleryNotFound) return;
+    downloadRequest.current?.abort();
+    downloadRequest.current = null;
+    onCloseRef.current();
+  }, [watchedMessage?.deletedAt, galleryNotFound]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -110,11 +134,16 @@ export function MediaViewer({
   }
 
   const entry = gallery.data;
+  const profiles = useProfiles(entry?.senderId ? [entry.senderId] : []);
+  const senderProfile = entry?.senderId ? profiles.get(entry.senderId) : undefined;
   const author = entry?.senderId
     ? entry.senderId === session?.userId
       ? "Вы"
-      : (profiles.data?.[entry.senderId] ??
-        (isInitial ? initial.authorName : "Участник"))
+      : senderProfile
+        ? userLabel(senderProfile)
+        : isInitial
+          ? initial.authorName
+          : "Участник"
     : isInitial
       ? initial.authorName
       : undefined;

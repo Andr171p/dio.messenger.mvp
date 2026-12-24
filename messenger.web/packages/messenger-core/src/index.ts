@@ -27,6 +27,7 @@ export {
   openMessengerDatabase,
   closeMessengerDatabase,
   MessengerDatabase,
+  type CachedProfile,
 } from "./storage/database.js";
 
 export { sendMessage, type SendMessageInput } from "./commands/sendMessage.js";
@@ -61,7 +62,11 @@ export { applyEventProjection } from "./sync/applyEventProjection.js";
 export { reconcileSendAck } from "./sync/reconcileAck.js";
 export { wipeConversation } from "./sync/wipeConversation.js";
 export { SyncGapError, SnapshotRequiredError } from "./sync/errors.js";
-export { createSyncEngine, type SyncEngine } from "./sync/syncEngine.js";
+export {
+  createSyncEngine,
+  type SyncEngine,
+  type SyncEngineOptions,
+} from "./sync/syncEngine.js";
 
 export { OutboxProcessor } from "./outbox/outboxProcessor.js";
 export { computeBackoffMs } from "./outbox/backoff.js";

@@ -1,9 +1,9 @@
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
 from pydantic.alias_generators import to_camel
 
 from src.domain.media.types import MediaPresentation
@@ -48,7 +48,7 @@ class SendMessageDTO(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
 
     client_message_id: UUID
-    blocks: list[ContentBlock] = Field(min_length=1)
+    blocks: list[ContentBlock] = Field(default_factory=list)
     reply_to_id: UUID | None = None
     quote_text: str | None = Field(default=None, min_length=1, max_length=280, pattern=r"\S")
     mentions: list[UUID] = Field(default_factory=list)
@@ -56,11 +56,18 @@ class SendMessageDTO(BaseModel):
     forwarded_from: ForwardedFromRefDTO | None = None
     thread_id: UUID | None = None
 
+    @model_validator(mode="after")
+    def _validate_blocks_present(self) -> Self:
+        if self.forwarded_from is None and not self.blocks:
+            raise ValueError("List should have at least 1 item after validation, not 0")
+        return self
+
 
 class EditMessageDTO(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, frozen=True)
 
     blocks: list[ContentBlock] = Field(min_length=1)
+    expected_revision: PositiveInt | None = None
 
 
 class MessageDTO(BaseModel):

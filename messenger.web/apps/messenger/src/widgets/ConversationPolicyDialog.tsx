@@ -3,7 +3,7 @@ import { Button } from "@dio/messenger-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
-import { useDirectoryProfiles } from "../features/read/useConversationMembers.js";
+import { useProfiles, userLabel } from "../features/conversation/profiles.js";
 import {
   policyKey,
   useConversationPolicy,
@@ -41,7 +41,6 @@ export function ConversationPolicyDialog({
   const policy = useConversationPolicy(conversationId);
   const [draft, setDraft] = useState<Partial<ConversationPolicy>>({});
   const [auditOpen, setAuditOpen] = useState(false);
-  const profiles = useDirectoryProfiles(auditOpen);
   const audit = useQuery({
     queryKey: ["conversation-audit", conversationId],
     enabled: !!http && auditOpen,
@@ -51,6 +50,9 @@ export function ConversationPolicyDialog({
         `/v1/audit?conversationId=${conversationId}&limit=25`,
       ),
   });
+  const profiles = useProfiles(
+    auditOpen ? (audit.data?.map((entry) => entry.actorId) ?? []) : [],
+  );
   const save = useMutation({
     mutationFn: () =>
       http!.request<ConversationPolicy>(`/v1/conversations/${conversationId}/policy`, {
@@ -124,7 +126,7 @@ export function ConversationPolicyDialog({
                 <li key={entry.id}>
                   <strong>{actionLabels[entry.action] ?? "Действие в беседе"}</strong>
                   {" · "}
-                  {profiles.data?.[entry.actorId] ?? "Участник"}
+                  {userLabel(profiles.get(entry.actorId))}
                   {" · "}
                   <time dateTime={entry.createdAt}>
                     {new Date(entry.createdAt).toLocaleString("ru-RU")}

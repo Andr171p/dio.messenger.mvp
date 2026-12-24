@@ -14,11 +14,24 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from ddf.infra.database.sqlalchemy import PostgresConfig
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.domain.media import MediaStatus
 from src.infra.database.connection import create_database
-from src.infra.database.models import ConversationOrm, MessageOrm
+from src.infra.database.models import (
+    ConversationOrm,
+    ConversationThreadOrm,
+    MediaAssetOrm,
+    MessageMediaOrm,
+    MessageOrm,
+    MessagePinOrm,
+    MessageReactionOrm,
+    PollOptionOrm,
+    PollOrm,
+    PollVoteOrm,
+)
+from src.infra.database.models.polls import PollVoteOperationOrm
 from src.infra.retention.config import RetentionConfig, RetentionWorkerConfig
 
 logger = logging.getLogger(__name__)
@@ -60,6 +73,51 @@ async def _prune_conversation_events(
 
 
 async def _purge_tombstoned_messages(session: AsyncSession, *, tombstone_cutoff: datetime) -> int:
+    tombstone_ids = (
+        select(MessageOrm.id)
+        .where(
+            MessageOrm.deleted_at.is_not(None),
+            MessageOrm.deleted_at < tombstone_cutoff,
+        )
+        .scalar_subquery()
+    )
+    now = datetime.now(UTC)
+
+    await session.execute(
+        update(MessageOrm).where(MessageOrm.reply_to_id.in_(tombstone_ids)).values(reply_to_id=None)
+    )
+    await session.execute(
+        update(ConversationThreadOrm)
+        .where(ConversationThreadOrm.root_message_id.in_(tombstone_ids))
+        .values(root_message_id=None)
+    )
+
+    poll_ids = select(PollOrm.id).where(PollOrm.message_id.in_(tombstone_ids)).scalar_subquery()
+    await session.execute(delete(PollVoteOperationOrm).where(PollVoteOperationOrm.poll_id.in_(poll_ids)))
+    await session.execute(delete(PollVoteOrm).where(PollVoteOrm.poll_id.in_(poll_ids)))
+    await session.execute(delete(PollOptionOrm).where(PollOptionOrm.poll_id.in_(poll_ids)))
+    await session.execute(delete(PollOrm).where(PollOrm.message_id.in_(tombstone_ids)))
+
+    await session.execute(
+        update(MediaAssetOrm)
+        .where(
+            MediaAssetOrm.id.in_(
+                select(MessageMediaOrm.asset_id).where(MessageMediaOrm.message_id.in_(tombstone_ids))
+            ),
+            ~select(MessageMediaOrm.message_id)
+            .where(
+                MessageMediaOrm.asset_id == MediaAssetOrm.id,
+                MessageMediaOrm.message_id.not_in(tombstone_ids),
+            )
+            .correlate(MediaAssetOrm)
+            .exists(),
+        )
+        .values(status=MediaStatus.DELETED.value, deleted_at=now, updated_at=now)
+    )
+    await session.execute(delete(MessageMediaOrm).where(MessageMediaOrm.message_id.in_(tombstone_ids)))
+    await session.execute(delete(MessagePinOrm).where(MessagePinOrm.message_id.in_(tombstone_ids)))
+    await session.execute(delete(MessageReactionOrm).where(MessageReactionOrm.message_id.in_(tombstone_ids)))
+
     stmt = delete(MessageOrm).where(
         MessageOrm.deleted_at.is_not(None),
         MessageOrm.deleted_at < tombstone_cutoff,

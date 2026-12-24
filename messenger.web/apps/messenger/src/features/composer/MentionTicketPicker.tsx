@@ -3,18 +3,11 @@ import { DIODESK_PROVIDER } from "@dio/messenger-core";
 import { Avatar, Spinner } from "@dio/messenger-ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { photoUrl } from "../conversation/profiles.js";
+import { mentionHandle, photoUrl, useProfileResults, userLabel } from "../conversation/profiles.js";
+import { useConversationMembers } from "../read/useConversationMembers.js";
 import styles from "./MentionTicketPicker.module.css";
 
 export type MentionTicketPickerMode = "mention" | "ticket";
-
-interface DirectoryUser {
-  id: string;
-  fullName?: string | null;
-  email: string;
-  username?: string | null;
-  avatarUrl?: string | null;
-}
 
 interface PickerRow {
   id: string;
@@ -36,18 +29,9 @@ interface MentionTicketPickerProps {
   http: HttpClient | null;
   query: string;
   showSearch?: boolean;
+  autoFocusSearch?: boolean;
   onPick: (token: string, id: string) => void;
   onClose: () => void;
-}
-
-function userLabel(user: DirectoryUser): string {
-  return user.fullName?.trim() || user.username?.trim() || user.email;
-}
-
-function mentionToken(user: DirectoryUser): string {
-  const handle =
-    user.username?.trim() || user.email.split("@")[0] || user.id.slice(0, 8);
-  return `@${handle}`;
 }
 
 function extractMentionQuery(text: string): string {
@@ -68,13 +52,20 @@ export function MentionTicketPicker({
   http,
   query,
   showSearch = false,
+  autoFocusSearch = false,
   onPick,
   onClose,
 }: MentionTicketPickerProps) {
   const listRef = useRef<HTMLUListElement>(null);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeId, setActiveId] = useState<string>();
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (showSearch && autoFocusSearch) {
+      searchRef.current?.focus({ preventScroll: true });
+    }
+  }, [showSearch, autoFocusSearch]);
 
   const mentionQ = showSearch ? search.trim() : extractMentionQuery(query);
   const ticketQ = showSearch ? search.trim() : extractTicketQuery(query);
@@ -98,23 +89,11 @@ export function MentionTicketPicker({
     retry: false,
   });
 
-  const directory = useQuery({
-    queryKey: ["picker-directory", mentionQ],
-    enabled: mode === "mention" && !!http,
-    queryFn: async () => {
-      const q = encodeURIComponent(mentionQ);
-      return http!.get<DirectoryUser[]>(`/v1/directory/users?q=${q}`);
-    },
-  });
-
-  const members = useQuery({
-    queryKey: ["picker-members", conversationId],
-    enabled: mode === "mention" && !!http,
-    queryFn: () =>
-      http!.get<{ principalId: string }[]>(
-        `/v1/conversations/${conversationId}/members`,
-      ),
-  });
+  // Threads share membership with their conversation. Filter this complete list
+  // locally instead of intersecting it with one page of the invitation catalog.
+  const members = useConversationMembers(mode === "mention" ? conversationId : null);
+  const memberIds = members.data?.map((member) => member.principalId) ?? [];
+  const { profiles, loading: loadingProfiles, incomplete } = useProfileResults(memberIds);
 
   const ticketPreview = useQuery({
     queryKey: ["picker-ticket-preview", conversationId, ticketQ],
@@ -210,19 +189,20 @@ export function MentionTicketPicker({
     contextLink.data,
   ]);
 
-  const mentionItems = useMemo(() => {
-    if (mode !== "mention") return [];
-    const active = new Set(members.data?.map((member) => member.principalId));
-    return (directory.data ?? [])
-      .filter((user) => active.has(user.id))
-      .map((user) => ({
-        id: user.id,
-        label: userLabel(user),
-        sub: user.email,
-        token: mentionToken(user),
-        avatarUrl: user.avatarUrl,
-      }));
-  }, [mode, directory.data, members.data]);
+  const needle = mentionQ.replace(/^@/, "").toLowerCase();
+  const mentionItems = memberIds.flatMap((id) => {
+    const user = profiles.get(id);
+    if (!user) return [];
+    const label = userLabel(user);
+    const token = "@" + mentionHandle(user);
+    if (
+      ![label, token, user.username, user.email].some((value) =>
+        value?.toLowerCase().includes(needle),
+      )
+    )
+      return [];
+    return [{ id, label, sub: user.email ?? token, token, avatarUrl: user.avatarUrl }];
+  });
 
   const rows: PickerRow[] =
     mode === "mention"
@@ -234,9 +214,10 @@ export function MentionTicketPicker({
           token: t.label.startsWith("#") ? t.label : `#${t.label}`,
         }));
 
+  const activeIndex = Math.max(0, rows.findIndex((row) => row.id === activeId));
   useEffect(() => {
-    setActiveIndex(0);
-  }, [mode, mentionQ, ticketQ, rows.length]);
+    setActiveId(undefined);
+  }, [mode, mentionQ, ticketQ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -253,11 +234,11 @@ export function MentionTicketPicker({
       if (!rows.length) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setActiveIndex((i) => Math.min(i + 1, rows.length - 1));
+        setActiveId(rows[Math.min(activeIndex + 1, rows.length - 1)]?.id);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setActiveIndex((i) => Math.max(i - 1, 0));
-      } else if (e.key === "Enter") {
+        setActiveId(rows[Math.max(activeIndex - 1, 0)]?.id);
+      } else if (e.key === "Enter" && (e.target === searchRef.current || !e.shiftKey)) {
         e.preventDefault();
         const row = rows[activeIndex];
         if (row) onPick(row.token, row.id);
@@ -275,7 +256,7 @@ export function MentionTicketPicker({
   }, [activeIndex]);
 
   const loading =
-    (mode === "mention" && (directory.isFetching || members.isFetching)) ||
+    (mode === "mention" && (loadingProfiles || members.isLoading)) ||
     (mode === "ticket" &&
       (ticketPreview.isFetching || contextLink.isFetching || ticketSearch.isFetching));
 
@@ -305,7 +286,9 @@ export function MentionTicketPicker({
       {!rows.length && !loading ? (
         <p className={styles.empty}>
           {mode === "mention"
-            ? "Участники не найдены"
+            ? members.isError || members.isPaused || incomplete
+              ? "Не удалось загрузить всех участников"
+              : "Участники не найдены"
             : ticketSearch.isError
               ? "Поиск заявок недоступен"
               : ticketQ.length < 3
@@ -333,7 +316,7 @@ export function MentionTicketPicker({
                 ]
                   .filter(Boolean)
                   .join(" ")}
-                onMouseEnter={() => setActiveIndex(index)}
+                onMouseEnter={() => setActiveId(row.id)}
                 onClick={() => onPick(row.token, row.id)}
               >
                 {mode === "mention" ? (

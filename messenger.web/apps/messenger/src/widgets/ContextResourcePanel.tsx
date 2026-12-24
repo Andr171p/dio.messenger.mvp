@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { getDeskTicketUrl } from "../app/runtimeConfig.js";
-import { useDirectoryProfiles } from "../features/read/useConversationMembers.js";
+import { useProfiles, userLabel } from "../features/conversation/profiles.js";
 import { useUiStore } from "../stores/uiStore.js";
 import { TicketAssignee, TicketPriority, TicketStatus } from "./TicketDetails.js";
 import styles from "./ContextResourcePanel.module.css";
@@ -74,11 +74,13 @@ export function ContextResourcePanel() {
     !preview.isError && !preview.isFetching && preview.data?.access !== "denied"
       ? preview.data
       : undefined;
-  const profiles = useDirectoryProfiles(
-    !!data?.assigneeId && !data.assigneeDisplayName,
+  const profiles = useProfiles(
+    data?.assigneeId && !data.assigneeDisplayName ? [data.assigneeId] : [],
   );
+  const assigneeProfile = data?.assigneeId ? profiles.get(data.assigneeId) : undefined;
   const assignee =
-    data?.assigneeDisplayName || (data?.assigneeId && profiles.data?.[data.assigneeId]);
+    data?.assigneeDisplayName ||
+    (assigneeProfile ? userLabel(assigneeProfile) : undefined);
 
   async function openAttachment(attachmentId: string) {
     if (!data || !http || !conversationId) return;

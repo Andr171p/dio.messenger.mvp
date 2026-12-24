@@ -1,9 +1,11 @@
 import type { AccountKey } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
+import { recomputeConversationPreview } from "./conversationPreview.js";
 import {
   blocksToPlainPreview,
   parseComposerContent,
   readMessageBlocks,
+  toWireBlocks,
 } from "../content/blocks.js";
 
 export interface EditMessageInput {
@@ -17,7 +19,7 @@ export async function editMessage(
   accountKey: AccountKey,
   input: EditMessageInput,
 ): Promise<void> {
-  await db.transaction("rw", db.messages, db.outbox, async () => {
+  await db.transaction("rw", db.messages, db.outbox, db.conversations, async () => {
     const row = await db.messages.get(input.localId);
     if (
       !row?.serverId ||
@@ -29,38 +31,66 @@ export async function editMessage(
     }
     const messageId = row.serverId;
     const now = Date.now();
-    const nextRevision = row.revision + 1;
+    const pendingOutbox = row.pendingEditId
+      ? await db.outbox.get(row.pendingEditId)
+      : undefined;
+    const coalescing =
+      pendingOutbox &&
+      pendingOutbox.accountKey === accountKey &&
+      pendingOutbox.status === "pending" &&
+      pendingOutbox.command.type === "message.edit"
+        ? { item: pendingOutbox, payload: pendingOutbox.command.payload }
+        : undefined;
+
+    const previous = coalescing?.payload.previous ?? {
+      content: row.content,
+      contentBlocks: row.contentBlocks,
+      revision: row.revision,
+    };
+    const expectedRevision = coalescing
+      ? coalescing.payload.expectedRevision
+      : row.revision;
+    const nextRevision = previous.revision + 1;
+    const id = coalescing ? coalescing.item.id : crypto.randomUUID();
     const blocks = [
       ...parseComposerContent(input.content),
       ...readMessageBlocks(row).filter(
         (block) => block.type === "resource" || block.type === "media",
       ),
     ];
-    const blocksJson = JSON.stringify(blocks);
+    const localBlocksJson = JSON.stringify(blocks);
+    const wireBlocksJson = JSON.stringify(toWireBlocks(blocks));
     await db.messages.put({
       ...row,
       content: blocksToPlainPreview(blocks),
-      contentBlocks: blocksJson,
+      contentBlocks: localBlocksJson,
       revision: nextRevision,
+      pendingEditId: id,
+      sendError: undefined,
     });
     await db.outbox.put({
-      id: crypto.randomUUID(),
+      ...(coalescing ? coalescing.item : {}),
+      id,
       accountKey,
       type: "message.edit",
       status: "pending",
       attempts: 0,
       nextAttemptAt: now,
-      createdAt: now,
+      leaseUntil: undefined,
+      lastError: undefined,
+      createdAt: coalescing ? coalescing.item.createdAt : now,
       command: {
         type: "message.edit",
         payload: {
           conversationId: input.conversationId,
           messageId,
           content: input.content,
-          blocksJson,
-          expectedRevision: nextRevision,
+          blocksJson: wireBlocksJson,
+          expectedRevision,
+          previous,
         },
       },
     });
+    await recomputeConversationPreview(db, accountKey, input.conversationId);
   });
 }

@@ -54,6 +54,7 @@ class Message(AggregateRoot):
             raise MessageAlreadyDeletedError("Message is already deleted.")
 
         self.deleted_at = self.updated_at = datetime.now(UTC)
+        self.revision += 1
         self.register_event(
             MessageDeleted(
                 organization_id=self.organization_id,

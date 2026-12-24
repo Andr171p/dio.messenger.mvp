@@ -10,6 +10,8 @@ import type {
 } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
 import { OutboxProcessor } from "../outbox/outboxProcessor.js";
+import { recomputeConversationPreview } from "../commands/conversationPreview.js";
+import { enqueueDelete, tombstone } from "../commands/deleteMessage.js";
 import { markConversationRead } from "../commands/readCursor.js";
 import { refreshScheduled } from "../commands/scheduled.js";
 import { HttpClient, HttpError } from "../transport/httpClient.js";
@@ -26,6 +28,7 @@ export interface SyncEngineOptions {
   accountKey: AccountKey;
   userId?: string;
   onAccessRevoked?: (conversationId: string) => void;
+  onMembershipChanged?: (conversationId: string) => void;
   onIncomingMessage?: (conversationId: string, messageId: string) => void;
   http: HttpClient;
   wsBaseUrl: string;
@@ -170,14 +173,54 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     notifyPresence();
   }
 
+  function clearMemberActivity(conversationId: string, principalId: string) {
+    let changed = false;
+    for (const [prefix, states] of [
+      ["typing.updated", typingByConversation],
+      ["recording_audio.updated", recordingByConversation],
+    ] as const) {
+      const timerKey = `${prefix}:${conversationId}:${principalId}`;
+      const timer = typingTimers.get(timerKey);
+      if (timer) {
+        clearTimeout(timer);
+        typingTimers.delete(timerKey);
+      }
+      const state = states.get(conversationId);
+      if (state && state.userIds.includes(principalId)) {
+        const nextUserIds = state.userIds.filter((id) => id !== principalId);
+        if (nextUserIds.length === 0) {
+          states.delete(conversationId);
+        } else {
+          states.set(conversationId, {
+            conversationId,
+            userIds: nextUserIds,
+            updatedAt: Date.now(),
+          });
+        }
+        changed = true;
+      }
+    }
+    if (changed) notifyPresence();
+  }
+
   async function revokeConversation(conversationId: string) {
     const wasRevoked = revoked.has(conversationId);
     revoked.set(conversationId, ++revision);
     ws.unsubscribeConversation(conversationId);
     pendingPulls.delete(conversationId);
     delivered.delete(conversationId);
-    typingByConversation.delete(conversationId);
-    recordingByConversation.delete(conversationId);
+    for (const [key, timer] of typingTimers) {
+      if (
+        key.startsWith(`typing.updated:${conversationId}:`) ||
+        key.startsWith(`recording_audio.updated:${conversationId}:`)
+      ) {
+        clearTimeout(timer);
+        typingTimers.delete(key);
+      }
+    }
+    const hadTyping = typingByConversation.delete(conversationId);
+    const hadRecording = recordingByConversation.delete(conversationId);
+    if (hadTyping || hadRecording) notifyPresence();
     if (!wasRevoked) options.onAccessRevoked?.(conversationId);
     await wipeConversation(options.db, options.accountKey, conversationId);
   }
@@ -406,12 +449,16 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     const historyFromSeq = snap.membership.historyFromSeq ?? 1;
 
+    let flushAfterSnapshot = false;
     await options.db.transaction(
       "rw",
-      options.db.messages,
-      options.db.conversations,
-      options.db.syncCursors,
-      options.db.polls,
+      [
+        options.db.messages,
+        options.db.conversations,
+        options.db.syncCursors,
+        options.db.polls,
+        options.db.outbox,
+      ],
       async () => {
         const existing = await options.db.conversations.get(conversationId);
         if (
@@ -425,11 +472,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           conversationId,
         ]);
         if ((cursor?.eventSeq ?? 0) > snap.snapshotEventSeq) return;
-        // Replace projection messages; keep outbox intact
+        // Replace projection messages; keep outbox and pending optimistic mutations intact
         await options.db.messages
           .where("[accountKey+conversationId]")
           .equals([options.accountKey, conversationId])
-          .filter((m) => m.sendStatus === "sent" || m.serverId !== undefined)
+          .filter(
+            (m) =>
+              (m.sendStatus === "sent" || m.serverId !== undefined) &&
+              !m.pendingEditId &&
+              !m.pendingDeleteId &&
+              !m.cancelPending,
+          )
           .delete();
 
         const messages = snap.messages
@@ -437,41 +490,87 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           .map((message) =>
             projectMessage(message, options.accountKey, conversationId, options.userId),
           );
-        const latest = messages
-          .filter((message) => !message.deletedAt)
-          .reduce<(typeof messages)[number] | undefined>(
-            (last, message) =>
-              !last || (message.createdSeq ?? 0) > (last.createdSeq ?? 0)
-                ? message
-                : last,
-            undefined,
-          );
-        await options.db.conversations.put({
-          ...existing,
-          title: snap.conversation.title?.trim() || existing?.title || "Беседа",
-          lastMessagePreview: latest?.content.slice(0, 120),
-          lastMessageAt: latest?.createdAt,
-          unreadCount: messages.filter(
-            (message) =>
-              !message.isOutgoing &&
-              !message.deletedAt &&
-              (message.createdSeq ?? 0) > (snap.membership.lastReadMessageSeq ?? 0),
-          ).length,
-          lastReadMessageSeq: snap.membership.lastReadMessageSeq,
-          isGuest: existing?.isGuest ?? false,
-          hasExternalMembers: existing?.hasExternalMembers,
-          kind: mapConversationKind(snap.conversation.type) ?? existing?.kind,
-          memberCount: existing?.memberCount,
-          isPinned: existing?.isPinned ?? false,
-          updatedAt: latest?.createdAt ?? existing?.updatedAt ?? Date.now(),
-        });
 
         for (const message of messages) {
-          const local = await options.db.messages.get(message.localId);
+          const local =
+            (await options.db.messages.get(message.localId)) ??
+            (message.serverId
+              ? await options.db.messages
+                  .where("serverId")
+                  .equals(message.serverId)
+                  .first()
+              : undefined);
+          const localId = local?.localId ?? message.localId;
+          const isOutgoing = message.isOutgoing || local?.isOutgoing === true;
+
+          if (local?.cancelPending) {
+            if (message.deletedAt) {
+              if (local.pendingDeleteId) {
+                await options.db.outbox.delete(local.pendingDeleteId);
+              }
+              await options.db.messages.put(
+                tombstone({ ...local, ...message, localId, isOutgoing }),
+              );
+            } else if (message.serverId && !local.pendingDeleteId) {
+              await enqueueDelete(options.db, {
+                ...local,
+                ...message,
+                localId,
+                isOutgoing,
+              });
+              flushAfterSnapshot = true;
+            }
+            continue;
+          }
+
+          if (local?.pendingDeleteId) {
+            if (message.deletedAt) {
+              await options.db.outbox.delete(local.pendingDeleteId);
+              await options.db.messages.put(
+                tombstone({ ...local, ...message, localId, isOutgoing }),
+              );
+            } else {
+              await options.db.messages.put({
+                ...local,
+                serverId: message.serverId ?? local.serverId,
+                createdSeq: message.createdSeq ?? local.createdSeq,
+              });
+            }
+            continue;
+          }
+
+          if (local?.pendingEditId) {
+            if (message.deletedAt) {
+              await options.db.outbox.delete(local.pendingEditId);
+              await options.db.messages.put(
+                tombstone({ ...local, ...message, localId, isOutgoing }),
+              );
+            } else if (message.revision >= local.revision) {
+              await options.db.messages.put({
+                ...local,
+                ...message,
+                localId,
+                isOutgoing,
+                pendingEditId: undefined,
+                sendError: undefined,
+              });
+            } else {
+              await options.db.messages.put({
+                ...local,
+                serverId: message.serverId ?? local.serverId,
+                createdSeq: message.createdSeq ?? local.createdSeq,
+                reactions: message.reactions ?? local.reactions,
+                isOutgoing,
+              });
+            }
+            continue;
+          }
+
           await options.db.messages.put({
             ...local,
             ...message,
-            isOutgoing: message.isOutgoing || local?.isOutgoing === true,
+            localId,
+            isOutgoing,
           });
           if (message.pollId && !message.deletedAt) {
             const existingPoll = await options.db.polls.get(message.pollId);
@@ -484,6 +583,35 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           }
         }
 
+        const storedMessages = await options.db.messages
+          .where("[accountKey+conversationId]")
+          .equals([options.accountKey, conversationId])
+          .toArray();
+        await options.db.conversations.put({
+          ...existing,
+          title: snap.conversation.title?.trim() || existing?.title || "Беседа",
+          unreadCount: storedMessages.filter(
+            (message) =>
+              !message.isOutgoing &&
+              !message.deletedAt &&
+              !message.cancelPending &&
+              message.createdSeq !== undefined &&
+              message.createdSeq > (snap.membership.lastReadMessageSeq ?? 0),
+          ).length,
+          lastReadMessageSeq: snap.membership.lastReadMessageSeq,
+          isGuest: existing?.isGuest ?? false,
+          hasExternalMembers: existing?.hasExternalMembers,
+          kind: mapConversationKind(snap.conversation.type) ?? existing?.kind,
+          memberCount: existing?.memberCount,
+          isPinned: existing?.isPinned ?? false,
+          updatedAt: existing?.updatedAt ?? Date.now(),
+        });
+        await recomputeConversationPreview(
+          options.db,
+          options.accountKey,
+          conversationId,
+        );
+
         await options.db.syncCursors.put({
           accountKey: options.accountKey,
           conversationId,
@@ -491,6 +619,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         });
       },
     );
+    if (flushAfterSnapshot) {
+      outbox.requestFlush();
+    }
 
     // Catch any events after snapshot
     delivered.set(
@@ -677,6 +808,22 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     let newestIncoming = 0;
     for (const raw of events) {
       if (stopped || revoked.has(conversationId)) break;
+      if (raw.type === "member.removed") {
+        const principalId =
+          typeof raw.payload?.principalId === "string"
+            ? raw.payload.principalId
+            : typeof raw.payload?.userId === "string"
+              ? raw.payload.userId
+              : undefined;
+        if (principalId) {
+          clearMemberActivity(conversationId, principalId);
+        }
+        if (principalId && options.userId && principalId === options.userId) {
+          await revokeConversation(conversationId);
+          options.onMembershipChanged?.(conversationId);
+          return lastApplied;
+        }
+      }
       await applyEvent(
         options.db,
         options.accountKey,
@@ -685,6 +832,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         true,
       );
       lastApplied = raw.seq;
+      if (raw.type === "member.removed" || raw.type === "member.joined") {
+        options.onMembershipChanged?.(conversationId);
+      }
       if (
         raw.type === "message.created" &&
         raw.payload.senderId !== options.userId &&
@@ -922,11 +1072,14 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
             .toArray();
           for (const { command } of pending) {
             if (
-              (command.type === "reaction.add" || command.type === "reaction.remove") &&
+              (command.type === "reaction.add" ||
+                command.type === "reaction.remove" ||
+                command.type === "reaction.toggle") &&
               command.payload.conversationId === conversationId
             )
               pendingReactions.add(command.payload.messageId);
           }
+          let previewDirty = false;
           for (const entry of messages) {
             const message = projectMessage(
               entry,
@@ -934,19 +1087,46 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
               conversationId,
               options.userId,
             );
-            const existing = await options.db.messages.get(message.localId);
-            if (
-              (!existing && (!refreshReactions || startCursor === currentCursor)) ||
-              (existing && !refreshReactions && existing.revision < message.revision)
-            ) {
-              const reactions =
-                existing &&
-                (startCursor !== currentCursor || pendingReactions.has(entry.id ?? ""))
+            const existing =
+              (await options.db.messages.get(message.localId)) ??
+              (entry.id
+                ? await options.db.messages
+                    .where("serverId")
+                    .equals(entry.id)
+                    .first()
+                : undefined);
+            const hasPendingMutation = Boolean(
+              existing?.pendingEditId ||
+                existing?.pendingDeleteId ||
+                existing?.cancelPending,
+            );
+            const shouldInsert =
+              !existing && (!refreshReactions || startCursor === currentCursor);
+            const shouldUpgrade =
+              Boolean(existing) &&
+              !hasPendingMutation &&
+              (existing!.revision < message.revision ||
+                (!existing!.deletedAt && Boolean(message.deletedAt)));
+            if (shouldInsert || shouldUpgrade) {
+              const reactions = message.deletedAt
+                ? undefined
+                : existing &&
+                    (startCursor !== currentCursor ||
+                      pendingReactions.has(entry.id ?? ""))
                   ? existing.reactions
                   : (message.reactions ?? existing?.reactions);
-              await options.db.messages.put({ ...existing, ...message, reactions });
+              await options.db.messages.put({
+                ...existing,
+                ...message,
+                localId: existing?.localId ?? message.localId,
+                isOutgoing: message.isOutgoing || existing?.isOutgoing === true,
+                reactions,
+              });
+              previewDirty = true;
             } else if (
               existing &&
+              !hasPendingMutation &&
+              !existing.deletedAt &&
               startCursor === currentCursor &&
               (JSON.stringify(existing.mentions) !== JSON.stringify(message.mentions) ||
                 existing.threadId !== message.threadId ||
@@ -964,6 +1144,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                   : {}),
               });
             }
+          }
+          if (previewDirty) {
+            await recomputeConversationPreview(
+              options.db,
+              options.accountKey,
+              conversationId,
+            );
           }
           return messages;
         },

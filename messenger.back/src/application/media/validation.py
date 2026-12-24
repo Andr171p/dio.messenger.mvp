@@ -101,6 +101,5 @@ def validate_declared_vs_sniffed(
 
 
 def build_ready_meta(*, content_type: str) -> dict | None:
-    if content_type.startswith("image/"):
-        return {"type": "image", "width": 1, "height": 1}
+    del content_type
     return None

@@ -1,3 +1,11 @@
+.timelineViewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .scroller {
   flex: 1;
   overflow: auto;
@@ -67,6 +75,14 @@
   width: fit-content;
   max-width: min(68%, var(--dio-message-max-width));
   min-width: 0;
+}
+
+@media (pointer: coarse) {
+  .messageStack {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
 }
 
 .messageStackWithTickets {
@@ -527,6 +543,58 @@
   border-radius: 999px;
   background: var(--dio-sidebar);
   color: var(--dio-text);
+}
+
+.jumpBottom {
+  position: absolute;
+  inset-inline-end: 20px;
+  inset-block-end: 16px;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--dio-border-subtle);
+  background: var(--dio-sidebar);
+  color: var(--dio-text);
+  box-shadow: var(--dio-shadow-sm);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.jumpBottom:hover {
+  background: var(--dio-field);
+}
+
+.jumpBottom:active {
+  transform: scale(0.95);
+}
+
+.jumpBottom:focus-visible {
+  outline: 2px solid var(--dio-focus-ring);
+  outline-offset: 2px;
+}
+
+.jumpBadge {
+  position: absolute;
+  inset-block-start: -6px;
+  inset-inline-end: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dio-action);
+  color: var(--dio-on-action);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 @media (width < 600px) {

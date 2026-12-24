@@ -140,7 +140,7 @@ export function MessageContextMenu(props: {
                   setReply({
                     localId: message.localId,
                     serverId: message.serverId,
-                    preview: message.content,
+                    preview: message.deletedAt ? "Сообщение удалено" : message.content,
                   }),
                 )
               }
@@ -178,7 +178,7 @@ export function MessageContextMenu(props: {
         >
           <Icon name="copy" size={18} /> Копировать текст
         </button>
-        {message.serverId ? (
+        {message.serverId && !message.deletedAt ? (
           <button
             type="button"
             role="menuitem"
@@ -231,6 +231,7 @@ export function MessageContextMenu(props: {
         message.isOutgoing &&
         message.serverId &&
         !message.deletedAt &&
+        !message.forwardedFrom &&
         !message.pollId ? (
           <button
             type="button"
