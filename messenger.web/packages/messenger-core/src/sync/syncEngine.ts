@@ -695,42 +695,51 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         void refreshScheduled(options.db, options.http).catch(() => undefined);
       }
       if (revoked.has(conversationId)) continue;
-      await options.db.conversations.put({
-        accountKey: options.accountKey,
-        id: conversationId,
-        title:
-          meta?.title?.trim() ||
-          (existing?.title !== conversationId &&
-            existing?.title !== meta?.peerId &&
-            existing?.title) ||
-          entry.title ||
-          (meta?.type === "direct" ? "Личный чат" : "Беседа"),
-        peerId: meta?.peerId ?? existing?.peerId,
-        blockedByMe: meta?.blockedByMe ?? existing?.blockedByMe,
-        blockedByPeer: meta?.blockedByPeer ?? existing?.blockedByPeer,
-        historyFromSeq,
-        avatarUrl:
-          meta?.avatarUrl === null && meta.type?.toLowerCase() === "group"
-            ? undefined
-            : (meta?.avatarUrl ?? existing?.avatarUrl),
-        description:
-          meta?.description === null
-            ? undefined
-            : (meta?.description ?? existing?.description),
-        lastMessagePreview: existing?.lastMessagePreview,
-        lastMessageAt: existing?.lastMessageAt,
-        unreadCount: existing?.unreadCount ?? 0,
-        lastReadMessageSeq: Math.max(
-          existing?.lastReadMessageSeq ?? 0,
-          entry.lastReadMessageSeq ?? 0,
-        ),
-        isGuest:
-          meta?.hasExternalMembers ?? entry.isGuest ?? existing?.isGuest ?? false,
-        hasExternalMembers: meta?.hasExternalMembers ?? existing?.hasExternalMembers,
-        kind: mapConversationKind(meta?.type) ?? existing?.kind,
-        memberCount: meta?.memberCount ?? existing?.memberCount,
-        isPinned: existing?.isPinned ?? false,
-        updatedAt: existing?.updatedAt ?? Date.now(),
+      await options.db.transaction("rw", options.db.conversations, async () => {
+        if (revoked.has(conversationId)) return;
+        const latest = await options.db.conversations.get(conversationId);
+        const latestHistoryFromSeq = Math.max(
+          historyFromSeq,
+          latest?.historyFromSeq ?? 1,
+        );
+        await options.db.conversations.put({
+          ...latest,
+          accountKey: options.accountKey,
+          id: conversationId,
+          title:
+            meta?.title?.trim() ||
+            (latest?.title !== conversationId &&
+              latest?.title !== meta?.peerId &&
+              latest?.title) ||
+            entry.title ||
+            (meta?.type === "direct" ? "Личный чат" : "Беседа"),
+          peerId: meta?.peerId ?? latest?.peerId,
+          blockedByMe: meta?.blockedByMe ?? latest?.blockedByMe,
+          blockedByPeer: meta?.blockedByPeer ?? latest?.blockedByPeer,
+          historyFromSeq: latestHistoryFromSeq,
+          avatarUrl:
+            meta?.avatarUrl === null && meta.type?.toLowerCase() === "group"
+              ? undefined
+              : (meta?.avatarUrl ?? latest?.avatarUrl),
+          description:
+            meta?.description === null
+              ? undefined
+              : (meta?.description ?? latest?.description),
+          lastMessagePreview: latest?.lastMessagePreview,
+          lastMessageAt: latest?.lastMessageAt,
+          unreadCount: latest?.unreadCount ?? 0,
+          lastReadMessageSeq: Math.max(
+            latest?.lastReadMessageSeq ?? 0,
+            entry.lastReadMessageSeq ?? 0,
+          ),
+          isGuest:
+            meta?.hasExternalMembers ?? entry.isGuest ?? latest?.isGuest ?? false,
+          hasExternalMembers: meta?.hasExternalMembers ?? latest?.hasExternalMembers,
+          kind: mapConversationKind(meta?.type) ?? latest?.kind,
+          memberCount: meta?.memberCount ?? latest?.memberCount,
+          isPinned: latest?.isPinned ?? false,
+          updatedAt: latest?.updatedAt ?? Date.now(),
+        });
       });
 
       if (revoked.has(conversationId)) continue;

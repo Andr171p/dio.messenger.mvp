@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  applyEvent,
   createSyncEngine,
   deleteMessage,
   editMessage,
@@ -1427,6 +1428,129 @@ describe("Forwarding ACK reconciliation", () => {
       const outboxItems = await db.outbox.toArray();
       expect(outboxItems).toHaveLength(1);
       expect(outboxItems[0]?.status).toBe("failed");
+    } finally {
+      await db.delete();
+    }
+  });
+});
+
+describe("applyManifest vs applyEvent concurrency", () => {
+  it("preserves unreadCount and lastMessagePreview incremented by applyEvent while synchronize() is in flight", async () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const accountKey = `manifest-race-${crypto.randomUUID()}`;
+    const conversationId = "conv-manifest-race";
+    const db = new MessengerDatabase(accountKey);
+
+    try {
+      await db.conversations.put({
+        accountKey,
+        id: conversationId,
+        title: "Дежурная смена",
+        historyFromSeq: 1,
+        lastMessagePreview: "Старое сообщение",
+        lastMessageAt: 1_000,
+        lastReadMessageSeq: 81,
+        unreadCount: 0,
+        isGuest: false,
+        isPinned: false,
+        updatedAt: 1_000,
+      });
+      await db.syncCursors.put({ accountKey, conversationId, eventSeq: 81 });
+
+      const cursorLookupReached = createDeferred<void>();
+      const releaseCursorLookup = createDeferred<void>();
+      let paused = false;
+
+      const origCursorGet = db.syncCursors.get.bind(db.syncCursors);
+      vi.spyOn(db.syncCursors, "get").mockImplementation((async (key: unknown) => {
+        const result = await origCursorGet(key as [string, string]);
+        if (
+          !paused &&
+          Array.isArray(key) &&
+          key[0] === accountKey &&
+          key[1] === conversationId
+        ) {
+          paused = true;
+          cursorLookupReached.resolve();
+          await releaseCursorLookup.promise;
+        }
+        return result;
+      }) as typeof db.syncCursors.get);
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/v1/sync/manifest") {
+            return Response.json({
+              conversations: [
+                {
+                  conversationId,
+                  lastEventSeq: 81,
+                  lastReadMessageSeq: 81,
+                },
+              ],
+            });
+          }
+          if (url.pathname === "/v1/conversations") {
+            return Response.json([
+              {
+                id: conversationId,
+                type: "GROUP",
+                title: "Дежурная смена",
+                lastEventSeq: 81,
+              },
+            ]);
+          }
+          return Response.json([]);
+        }),
+      );
+
+      const http = new HttpClient({ baseUrl: "https://api.example.invalid" });
+      const sync = createSyncEngine({
+        db,
+        accountKey,
+        userId: accountKey,
+        http,
+        wsBaseUrl: "wss://api.example.invalid/v1/ws",
+      });
+
+      const syncPromise = sync.synchronize();
+      await cursorLookupReached.promise;
+
+      // Simulate concurrent live incoming message.created arriving while applyManifest
+      // already read `existing` with unreadCount: 0.
+      await applyEvent(
+        db,
+        accountKey,
+        {
+          eventId: "evt-82",
+          conversationId,
+          eventSeq: 82,
+          type: "message.created",
+          payload: {
+            messageId: "msg-82",
+            clientMessageId: "client-82",
+            senderId: "peer-1",
+            createdSeq: 82,
+            createdAt: 2_000,
+            revision: 1,
+            content: {
+              blocks: [{ type: "text", text: "Сообщение для уведомления" }],
+            },
+          },
+        },
+        accountKey,
+        true,
+      );
+
+      releaseCursorLookup.resolve();
+      await syncPromise;
+
+      const updatedConv = (await db.conversations.get(conversationId))!;
+      expect(updatedConv.unreadCount).toBe(1);
+      expect(updatedConv.lastMessagePreview).toBe("Сообщение для уведомления");
+      expect(updatedConv.lastMessageAt).toBe(2_000);
     } finally {
       await db.delete();
     }
