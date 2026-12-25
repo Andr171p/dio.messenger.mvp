@@ -50,6 +50,8 @@ async def validate_payload(
     media_repository: MediaRepository,
     policy_repository: ConversationPolicyRepository,
 ) -> list[UUID]:
+    if message.forwarded_from is not None and not message.blocks:
+        return []
     blocks = extract_media_blocks(build_message_content(message.blocks))
     if not blocks:
         return []

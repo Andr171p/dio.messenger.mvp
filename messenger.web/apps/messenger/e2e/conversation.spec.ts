@@ -249,9 +249,9 @@ test("на узком экране доступны реакции 👎 и 😂"
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
   const message = page.getByText("Уже есть заявка.", { exact: true });
   const reactions = page.getByRole("toolbar", { name: "Реакции" });
-  for (const emoji of ["👎", "😂"]) {
+  for (const emoji of ["👎", "😂", "🤡"]) {
     await message.click({ button: "right" });
-    await expect(reactions.getByRole("button")).toHaveCount(8);
+    await expect(reactions.getByRole("button")).toHaveCount(9);
     await reactions.getByRole("button", { name: emoji, exact: true }).click();
     await expect(
       page.getByRole("button", { name: `${emoji} 1`, exact: true }),

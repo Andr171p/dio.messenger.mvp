@@ -129,32 +129,32 @@ async def stage_group_conversation(
     await conversation_repository.create(conversation)
 
     now = datetime.now(UTC)
-    await membership_repository.create(
-        ConversationMembership(
-            conversation_id=conversation.id,
-            organization_id=organization_id,
-            principal_id=actor.user.id,
-            role=MemberRole.OWNER,
-            joined_at=now,
-            history_from_seq=1,
-        )
+    owner_membership = ConversationMembership(
+        conversation_id=conversation.id,
+        organization_id=organization_id,
+        principal_id=actor.user.id,
+        role=MemberRole.OWNER,
+        joined_at=now,
+        history_from_seq=1,
     )
+    await membership_repository.create(owner_membership)
+    await notify_visibility(outbox_store, owner_membership)
 
     guest_ids = set(dto.guest_ids)
     for member_id in dict.fromkeys([*dto.member_ids, *dto.guest_ids]):
         if member_id == actor.user.id:
             continue
         role = MemberRole.GUEST if member_id in guest_ids else MemberRole.MEMBER
-        await membership_repository.create(
-            ConversationMembership(
-                conversation_id=conversation.id,
-                organization_id=organization_id,
-                principal_id=member_id,
-                role=role,
-                joined_at=now,
-                history_from_seq=1,
-            )
+        membership = ConversationMembership(
+            conversation_id=conversation.id,
+            organization_id=organization_id,
+            principal_id=member_id,
+            role=role,
+            joined_at=now,
+            history_from_seq=1,
         )
+        await membership_repository.create(membership)
+        await notify_visibility(outbox_store, membership)
 
         conversation.register_event(
             GroupInvitation(
@@ -223,16 +223,16 @@ async def create_direct_conversation(
         (actor.user.id, MemberRole.MEMBER),
         (dto.peer_id, MemberRole.MEMBER),
     ):
-        await membership_repository.create(
-            ConversationMembership(
-                conversation_id=conversation.id,
-                organization_id=organization_id,
-                principal_id=principal_id,
-                role=role,
-                joined_at=now,
-                history_from_seq=1,
-            )
+        membership = ConversationMembership(
+            conversation_id=conversation.id,
+            organization_id=organization_id,
+            principal_id=principal_id,
+            role=role,
+            joined_at=now,
+            history_from_seq=1,
         )
+        await membership_repository.create(membership)
+        await notify_visibility(outbox_store, membership)
 
     await uow.commit()
     return await conversation_dto(

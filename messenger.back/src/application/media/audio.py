@@ -29,7 +29,7 @@ async def _read_limited(stream: asyncio.StreamReader, limit: int) -> tuple[bytes
     return bytes(data), truncated
 
 
-async def _run_audio_tool(*args: str, timeout_seconds: float, max_bytes: int) -> tuple[bytes, bool]:
+async def run_media_tool(*args: str, timeout_seconds: float, max_bytes: int) -> tuple[bytes, bool]:
     proc = await asyncio.create_subprocess_exec(
         *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
@@ -55,7 +55,7 @@ async def _run_audio_tool(*args: str, timeout_seconds: float, max_bytes: int) ->
 
 async def probe_duration_ms(path: str, *, ffprobe_path: str, timeout_seconds: float) -> int:
     """Длительность файла в миллисекундах (ffprobe). Raises on failure."""
-    out, _ = await _run_audio_tool(
+    out, _ = await run_media_tool(
         ffprobe_path,
         "-v",
         "error",
@@ -86,7 +86,7 @@ async def decode_mono_pcm(
     Возвращает ``(pcm, truncated)``, где ``truncated`` означает, что вход был
     длиннее ``max_bytes`` и PCM обрезан.
     """
-    return await _run_audio_tool(
+    return await run_media_tool(
         ffmpeg_path,
         "-v",
         "error",

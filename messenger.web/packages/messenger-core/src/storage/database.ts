@@ -14,7 +14,15 @@ import type {
 
 export const DB_NAME_PREFIX = "dio-messenger";
 
+export interface CachedProfile {
+  accountKey: AccountKey;
+  id: string;
+  fullName: string;
+  username?: string;
+}
+
 export class MessengerDatabase extends Dexie {
+  profiles!: Table<CachedProfile, [AccountKey, string]>;
   scheduled!: Table<ScheduledMessage, string>;
   messages!: Table<LocalMessage, string>;
   conversations!: Table<Conversation, string>;
@@ -46,6 +54,9 @@ export class MessengerDatabase extends Dexie {
     });
     this.version(5).stores({
       scheduled: "&id, conversationId",
+    });
+    this.version(6).stores({
+      profiles: "&[accountKey+id]",
     });
   }
 }

@@ -44,6 +44,8 @@ export function projectContent(content: unknown): Partial<LocalMessage> {
         ? {
             conversationId: forward.conversationId,
             messageId: forward.messageId,
+            authorId:
+              typeof forward.authorId === "string" ? forward.authorId : undefined,
             text: typeof forward.text === "string" ? forward.text : undefined,
           }
         : undefined,

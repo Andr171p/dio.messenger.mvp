@@ -1,5 +1,8 @@
 import type { AccountKey, SendMessageAck } from "../models/types.js";
 import type { MessengerDatabase } from "../storage/database.js";
+import { enqueueDelete } from "../commands/deleteMessage.js";
+import { recomputeConversationPreview } from "../commands/conversationPreview.js";
+import { projectContent } from "./projectMessage.js";
 
 export async function reconcileSendAck(
   db: MessengerDatabase,
@@ -7,7 +10,7 @@ export async function reconcileSendAck(
   ack: SendMessageAck,
   outboxId?: string,
 ): Promise<void> {
-  await db.transaction("rw", db.messages, db.outbox, async () => {
+  await db.transaction("rw", db.messages, db.outbox, db.conversations, async () => {
     const local = await db.messages
       .where("[accountKey+clientMessageId]")
       .equals([accountKey, ack.clientMessageId])
@@ -18,12 +21,19 @@ export async function reconcileSendAck(
     }
 
     if (local) {
-      await db.messages.put({
+      const message = {
         ...local,
+        ...(ack.content && (!local.deletedAt || local.cancelPending) && local.revision === 1
+          ? projectContent(ack.content)
+          : {}),
         serverId: ack.messageId,
         createdSeq: ack.createdSeq,
-        sendStatus: "sent",
-      });
+        sendStatus: "sent" as const,
+      };
+      if (local.cancelPending) await enqueueDelete(db, message);
+      else await db.messages.put(message);
+      if (ack.content || local.cancelPending)
+        await recomputeConversationPreview(db, accountKey, local.conversationId);
     }
 
     if (outboxId) {

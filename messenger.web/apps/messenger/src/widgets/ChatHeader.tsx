@@ -88,6 +88,9 @@ export function ChatHeader() {
     void queries.invalidateQueries({
       queryKey: ["conversation-members", accountKey, conversationId],
     });
+    void queries.invalidateQueries({
+      queryKey: ["conversation-presence", conversationId],
+    });
   };
   const members = useConversationMembers(conversationId);
   const [memberLimit, setMemberLimit] = useState(40);
@@ -198,9 +201,10 @@ export function ChatHeader() {
         ? userLabel(profiles.get(typingOthers[0]!)) + " печатает…"
         : "печатает…"
       : "Печатают несколько участников…";
-  const recorderName = recordingOthers[0]
-    ? profiles.get(recordingOthers[0])?.fullName
+  const recorderProfile = recordingOthers[0]
+    ? profiles.get(recordingOthers[0])
     : undefined;
+  const recorderName = recorderProfile ? userLabel(recorderProfile) : undefined;
   const activityLabel =
     recordingOthers.length > 1
       ? "Несколько участников записывают аудио…"

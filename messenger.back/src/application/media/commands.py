@@ -35,7 +35,9 @@ def _staging_key(*, organization_id: UUID, asset_id: UUID) -> str:
 
 
 def _to_asset_dto(asset: MediaAsset) -> MediaAssetDTO:
+    thumbnail = asset.object_for(MediaObjectRole.THUMBNAIL)
     return MediaAssetDTO(
+        has_thumbnail=thumbnail is not None and thumbnail.size > 0,
         id=asset.id,
         organization_id=asset.organization_id,
         owner_id=asset.owner_id,
@@ -230,7 +232,12 @@ async def require_accessible_object(
     role: MediaObjectRole = MediaObjectRole.ORIGINAL,
 ) -> tuple[MediaAsset, MediaObject]:
     asset = await media_repository.read(asset_id)
-    if asset is None or asset.organization_id != actor.user.organization_id:
+    if (
+        asset is None
+        or asset.organization_id != actor.user.organization_id
+        or asset.deleted_at is not None
+        or asset.status is MediaStatus.DELETED
+    ):
         raise MediaNotFoundError("Media asset not found.")
     if asset.status is not MediaStatus.READY:
         raise MediaAccessDeniedError("Media asset is not ready for download.")
@@ -242,6 +249,11 @@ async def require_accessible_object(
         membership_repository=membership_repository,
     )
 
+    if asset.target_type is UploadTargetType.MESSAGE and await media_repository.is_deleted_message_media(
+        asset_id
+    ):
+        raise MediaNotFoundError("Media asset not found.")
+
     if is_guest_membership(membership) or membership.history_from_seq > 1:
         message_seq = await media_repository.get_attached_message_seq(asset_id)
         if message_seq is None and asset.owner_id != actor.user.id:
@@ -252,7 +264,10 @@ async def require_accessible_object(
         ):
             raise MediaAccessDeniedError("Media is outside your visible message history.")
 
-    media_object = asset.object_for(role) or asset.primary_object()
+    candidate = asset.object_for(role)
+    if role is MediaObjectRole.THUMBNAIL and candidate is not None and candidate.size <= 0:
+        candidate = None
+    media_object = candidate or asset.primary_object()
     if media_object is None:
         raise MediaNotFoundError("Media object not found.")
     return asset, media_object

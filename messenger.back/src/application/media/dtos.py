@@ -57,6 +57,7 @@ class MediaAssetDTO(BaseModel):
     target_type: str
     conversation_id: UUID
     meta: MediaMeta | None = None
+    has_thumbnail: bool = False
     created_at: datetime
 
 

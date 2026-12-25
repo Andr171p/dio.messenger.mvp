@@ -7,7 +7,7 @@ from src.application.media.commands import _to_asset_dto
 from src.application.media.dtos import MediaAssetDTO, MediaGalleryPositionDTO
 from src.application.media.exceptions import MediaAccessDeniedError, MediaNotFoundError
 from src.application.media.repositories import MediaRepository
-from src.domain.media import MediaStatus
+from src.domain.media import MediaStatus, UploadTargetType
 
 
 async def get_media_asset(
@@ -21,7 +21,7 @@ async def get_media_asset(
     asset = await media_repository.read(asset_id)
     if asset is None or asset.organization_id != actor.user.organization_id:
         raise MediaNotFoundError("Media asset not found.")
-    if asset.status is MediaStatus.DELETED:
+    if asset.status is MediaStatus.DELETED or asset.deleted_at is not None:
         raise MediaNotFoundError("Media asset not found.")
 
     await require_active_membership(
@@ -32,6 +32,10 @@ async def get_media_asset(
     )
     if asset.status is MediaStatus.PENDING and asset.owner_id != actor.user.id:
         raise MediaAccessDeniedError("Pending upload is visible only to the owner.")
+    if asset.target_type is UploadTargetType.MESSAGE and await media_repository.is_deleted_message_media(
+        asset.id
+    ):
+        raise MediaNotFoundError("Media asset not found.")
     return _to_asset_dto(asset)
 
 

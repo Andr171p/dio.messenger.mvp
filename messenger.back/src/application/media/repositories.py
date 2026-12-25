@@ -11,7 +11,13 @@ class MediaAssetRepository(Repository[MediaAsset]):
         self, *, message_id: UUID, asset_ids: list[UUID], start_position: int = 0
     ) -> None: ...
 
+    async def sync_message_links(self, *, message_id: UUID, asset_ids: list[UUID]) -> None: ...
+
     async def get_attached_message_seq(self, asset_id: UUID) -> int | None: ...
+
+    async def is_deleted_message_media(self, asset_id: UUID) -> bool:
+        del asset_id
+        return False
 
     async def claim_for_scanning(self, *, limit: int = 10) -> list[MediaAsset]: ...
 

@@ -1,9 +1,16 @@
-import { readMessageBlocks, type LocalMessage } from "@dio/messenger-core";
-import { Avatar } from "@dio/messenger-ui";
+import type { LocalMessage } from "@dio/messenger-core";
+import { Avatar, Icon } from "@dio/messenger-ui";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAuth } from "../app/providers/AuthProvider.js";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import { useReadCursor } from "../features/read/useReadCursor.js";
@@ -168,6 +175,7 @@ export function MessageTimeline() {
   const [highlight, setHighlight] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState("");
   const [newMessages, setNewMessages] = useState(0);
+  const [scrolledUp, setScrolledUp] = useState(false);
   const [ticketSource, setTicketSource] = useState<{
     conversationId: string;
     id: string;
@@ -187,13 +195,39 @@ export function MessageTimeline() {
   useLayoutEffect(() => {
     previous.current = null;
     setPositionedConversation(null);
+    setScrolledUp(false);
     return () => cancelAnimationFrame(initialPositionFrame.current);
   }, [conversationId]);
+
+  const syncScrollState = useCallback((root: HTMLDivElement) => {
+    const distance = root.scrollHeight - root.clientHeight - root.scrollTop;
+    nearBottom.current = distance < 48;
+    const up = distance > 300;
+    setScrolledUp((prev) => (prev === up ? prev : up));
+    if (nearBottom.current) setNewMessages(0);
+  }, []);
 
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 64,
+    estimateSize: (index) => {
+      const row = items[index];
+      if (
+        row &&
+        !row.deletedAt &&
+        row.contentBlocks &&
+        (row.contentBlocks.includes('"image"') ||
+          row.contentBlocks.includes('"video"') ||
+          row.contentBlocks.includes('"image/') ||
+          row.contentBlocks.includes('"video/') ||
+          (row.contentBlocks.includes('"type":"media"') &&
+            !row.contentBlocks.includes('"presentation":"file"') &&
+            !row.contentBlocks.includes('"presentation":"voice"')))
+      ) {
+        return 260;
+      }
+      return 64;
+    },
     getItemKey: (index) => items[index]?.localId ?? index,
     overscan: 12,
     measureElement: (el) => el.getBoundingClientRect().height,
@@ -218,6 +252,12 @@ export function MessageTimeline() {
         } else {
           virtualizer.scrollToIndex(items.length - 1, { align: "end" });
         }
+        const root = parentRef.current;
+        if (root) {
+          const distance = root.scrollHeight - root.clientHeight - root.scrollTop;
+          const up = !nearBottom.current && distance > 300;
+          setScrolledUp((prev) => (prev === up ? prev : up));
+        }
       };
       restore();
       initialPositionFrame.current = requestAnimationFrame(() => {
@@ -231,11 +271,25 @@ export function MessageTimeline() {
         (message) => message.localId === prior.lastId,
       );
       const count = previousIndex >= 0 ? items.length - previousIndex - 1 : 0;
-      if (nearBottom.current || last?.isOutgoing)
+      if (nearBottom.current || last?.isOutgoing) {
         virtualizer.scrollToIndex(items.length - 1, { align: "end" });
-      else if (count > 0) setNewMessages((value) => value + count);
+        setScrolledUp(false);
+      } else if (count > 0) setNewMessages((value) => value + count);
     }
   }, [conversationId, items, target, virtualizer]);
+
+  const totalSize = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    if (!conversationId || !items.length || target || through !== undefined) return;
+    if (!nearBottom.current) return;
+    const root = parentRef.current;
+    if (!root) return;
+    const distance = root.scrollHeight - root.clientHeight - root.scrollTop;
+    if (distance > 1) {
+      root.scrollTop = root.scrollHeight - root.clientHeight;
+      setScrolledUp(false);
+    }
+  }, [conversationId, items.length, target, through, totalSize]);
 
   const targetIndex = target
     ? items.findIndex(
@@ -285,16 +339,53 @@ export function MessageTimeline() {
   useLayoutEffect(() => {
     if (!target || targetIndex < 0) return;
     virtualizer.scrollToIndex(targetIndex, { align: "center" });
+    if (parentRef.current) syncScrollState(parentRef.current);
     setHighlight(items[targetIndex]!.localId);
     setNavigationError("");
     setTarget(null);
-  }, [items, target, targetIndex, virtualizer, setTarget]);
+  }, [items, target, targetIndex, virtualizer, setTarget, syncScrollState]);
 
   useEffect(() => {
     if (!highlight) return;
     const timer = setTimeout(() => setHighlight(null), 2_000);
     return () => clearTimeout(timer);
   }, [highlight]);
+
+  const menuMessage = menu ? byId.get(menu.message.localId) : undefined;
+  useEffect(() => {
+    if (!menu) return;
+    if (!menuMessage || (!menu.message.deletedAt && menuMessage.deletedAt)) {
+      setMenu(null);
+    }
+  }, [menu, menuMessage]);
+
+  const handleOpenMenu = useCallback(
+    (e: React.MouseEvent | React.KeyboardEvent, message: LocalMessage) => {
+      e.preventDefault();
+      menuTrigger.current = e.currentTarget as HTMLElement;
+      const selection = window.getSelection();
+      const body = e.currentTarget.querySelector(`.${styles.blockStack}`);
+      const quoteRoot = (node: Node) =>
+        (node instanceof Element ? node : node.parentElement)?.closest(
+          `.${styles.text}`,
+        );
+      const selected =
+        selection?.anchorNode &&
+        selection.focusNode &&
+        body?.contains(selection.anchorNode) &&
+        body.contains(selection.focusNode) &&
+        quoteRoot(selection.anchorNode) &&
+        quoteRoot(selection.anchorNode) === quoteRoot(selection.focusNode)
+          ? selection.toString().trim()
+          : "";
+      setMenu({
+        message,
+        anchor: e.currentTarget.getBoundingClientRect(),
+        quote: selected,
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!menu) return;
@@ -385,192 +476,180 @@ export function MessageTimeline() {
           Загрузить предыдущие сообщения
         </button>
       ) : null}
-      <div
-        ref={parentRef}
-        role="region"
-        aria-label="История сообщений"
-        className={[styles.scroller, "dio-scroll"].join(" ")}
-        onScroll={(event) => {
-          if (positionedConversation !== conversationId) return;
-          const root = event.currentTarget;
-          nearBottom.current =
-            root.scrollHeight - root.clientHeight - root.scrollTop < 48;
-          if (nearBottom.current) setNewMessages(0);
-          const anchor = virtualizer
-            .getVirtualItems()
-            .find((row) => row.end > root.scrollTop);
-          const message = anchor && items[anchor.index];
-          if (anchor && message)
-            positions.current.set(conversationId, {
-              id: message.localId,
-              offset: root.scrollTop - anchor.start,
-              bottom: nearBottom.current,
-            });
-        }}
-      >
+      <div className={styles.timelineViewport}>
         <div
-          className={styles.inner}
-          style={{
-            height: `${virtualizer.getTotalSize()}px`,
-            position: "relative",
-            visibility:
-              positionedConversation === conversationId ? undefined : "hidden",
+          ref={parentRef}
+          role="region"
+          aria-label="История сообщений"
+          className={[styles.scroller, "dio-scroll"].join(" ")}
+          onScroll={(event) => {
+            if (positionedConversation !== conversationId) return;
+            const root = event.currentTarget;
+            syncScrollState(root);
+            const anchor = virtualizer
+              .getVirtualItems()
+              .find((row) => row.end > root.scrollTop);
+            const message = anchor && items[anchor.index];
+            if (anchor && message)
+              positions.current.set(conversationId, {
+                id: message.localId,
+                offset: root.scrollTop - anchor.start,
+                bottom: nearBottom.current,
+              });
           }}
         >
-          {virtualItems.map((row) => {
-            const entry = items[row.index];
-            if (!entry) return null;
-            const message = {
-              ...entry,
-              authorDisplayName:
+          <div
+            className={styles.inner}
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              position: "relative",
+              visibility:
+                positionedConversation === conversationId ? undefined : "hidden",
+            }}
+          >
+            {virtualItems.map((row) => {
+              const entry = items[row.index];
+              if (!entry) return null;
+              const authorDisplayName =
                 entry.authorDisplayName ??
                 (profiles.has(entry.authorId)
                   ? userLabel(profiles.get(entry.authorId))
-                  : undefined),
-            };
-            const prev = items[row.index - 1];
-            const showDate = !prev || !sameDay(prev.createdAt, message.createdAt);
-            const grouped =
-              !!prev &&
-              !showDate &&
-              prev.authorId === message.authorId &&
-              message.createdAt - prev.createdAt < 5 * 60_000;
-            const next = items[row.index + 1];
-            const authorBreak =
-              !next ||
-              next.authorId !== message.authorId ||
-              next.createdAt - message.createdAt >= 5 * 60_000 ||
-              !sameDay(message.createdAt, next.createdAt);
-            const status = statusLabel(message.sendStatus);
-            const readSeq = message.createdSeq ?? 0;
+                  : undefined);
+              const prev = items[row.index - 1];
+              const showDate = !prev || !sameDay(prev.createdAt, entry.createdAt);
+              const grouped =
+                !!prev &&
+                !showDate &&
+                prev.authorId === entry.authorId &&
+                entry.createdAt - prev.createdAt < 5 * 60_000;
+              const next = items[row.index + 1];
+              const authorBreak =
+                !next ||
+                next.authorId !== entry.authorId ||
+                next.createdAt - entry.createdAt >= 5 * 60_000 ||
+                !sameDay(entry.createdAt, next.createdAt);
+              const status = statusLabel(entry.sendStatus);
+              const readSeq = entry.createdSeq ?? 0;
+              const replyTarget = entry.replyToId
+                ? byId.get(entry.replyToId)
+                : undefined;
+              const replyTargetDeleted = Boolean(replyTarget?.deletedAt);
+              const replyPreview = replyTargetDeleted
+                ? "Сообщение удалено"
+                : replyTarget?.content || entry.replyPreview || undefined;
 
-            return (
-              <div
-                key={message.localId}
-                ref={virtualizer.measureElement}
-                data-index={row.index}
-                data-read-seq={readSeq > 0 ? String(readSeq) : undefined}
-                className={[
-                  styles.row,
-                  highlight === message.localId ? styles.highlight : "",
-                  grouped ? styles.rowGrouped : "",
-                  authorBreak ? styles.rowBreak : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  transform: `translateY(${row.start}px)`,
-                }}
-              >
-                {showDate ? (
-                  <div className={styles.dateSep}>{formatDay(message.createdAt)}</div>
-                ) : null}
+              return (
                 <div
+                  key={entry.localId}
+                  ref={virtualizer.measureElement}
+                  data-index={row.index}
+                  data-read-seq={readSeq > 0 ? String(readSeq) : undefined}
                   className={[
-                    styles.bubbleWrap,
-                    message.isOutgoing ? styles.alignOut : styles.alignIn,
-                    authorBreak ? styles.bubbleEnd : "",
-                  ].join(" ")}
+                    styles.row,
+                    highlight === entry.localId ? styles.highlight : "",
+                    grouped ? styles.rowGrouped : "",
+                    authorBreak ? styles.rowBreak : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${row.start}px)`,
+                  }}
                 >
-                  <div className={styles.avatarSlot} aria-hidden="true">
-                    {authorBreak && !message.deletedAt ? (
-                      <Avatar
-                        src={photoUrl(profiles.get(entry.authorId)?.avatarUrl)}
-                        size="sm"
-                        name={
-                          message.authorDisplayName ??
-                          (message.isOutgoing ? "Вы" : "Участник")
-                        }
-                      />
-                    ) : null}
+                  {showDate ? (
+                    <div className={styles.dateSep}>{formatDay(entry.createdAt)}</div>
+                  ) : null}
+                  <div
+                    className={[
+                      styles.bubbleWrap,
+                      entry.isOutgoing ? styles.alignOut : styles.alignIn,
+                      authorBreak ? styles.bubbleEnd : "",
+                    ].join(" ")}
+                  >
+                    <div className={styles.avatarSlot} aria-hidden="true">
+                      {authorBreak && !entry.deletedAt ? (
+                        <Avatar
+                          src={photoUrl(profiles.get(entry.authorId)?.avatarUrl)}
+                          size="sm"
+                          name={
+                            authorDisplayName ??
+                            (entry.isOutgoing ? "Вы" : "Участник")
+                          }
+                        />
+                      ) : null}
+                    </div>
+                    <MessageBubble
+                      message={entry}
+                      authorDisplayName={authorDisplayName}
+                      readOnly={readOnly}
+                      onPreview={setViewingMedia}
+                      status={status}
+                      receiptCount={
+                        entry.serverId ? receipts.data?.[entry.serverId] : undefined
+                      }
+                      grouped={grouped}
+                      replyPreview={replyPreview}
+                      replyTargetDeleted={replyTargetDeleted}
+                      onOpenMenu={handleOpenMenu}
+                      db={db}
+                      accountKey={accountKey}
+                      conversationId={conversationId}
+                      userId={session?.userId}
+                      sync={sync}
+                    />
                   </div>
-                  <MessageBubble
-                    message={message}
-                    readOnly={readOnly}
-                    onPreview={setViewingMedia}
-                    status={status}
-                    receiptCount={
-                      message.serverId ? receipts.data?.[message.serverId] : undefined
-                    }
-                    blocks={readMessageBlocks(message)}
-                    grouped={grouped}
-                    replyPreview={
-                      message.replyToId
-                        ? byId.get(message.replyToId)?.content
-                        : undefined
-                    }
-                    openMenu={(e) => {
-                      e.preventDefault();
-                      menuTrigger.current = e.currentTarget as HTMLElement;
-                      const selection = window.getSelection();
-                      const body = e.currentTarget.querySelector(
-                        `.${styles.blockStack}`,
-                      );
-                      const quoteRoot = (node: Node) =>
-                        (node instanceof Element ? node : node.parentElement)?.closest(
-                          `.${styles.text}`,
-                        );
-                      const selected =
-                        selection?.anchorNode &&
-                        selection.focusNode &&
-                        body?.contains(selection.anchorNode) &&
-                        body.contains(selection.focusNode) &&
-                        quoteRoot(selection.anchorNode) &&
-                        quoteRoot(selection.anchorNode) ===
-                          quoteRoot(selection.focusNode)
-                          ? selection.toString().trim()
-                          : "";
-                      setMenu({
-                        message,
-                        anchor: e.currentTarget.getBoundingClientRect(),
-                        quote: selected,
-                      });
-                    }}
-                    db={db}
-                    accountKey={accountKey}
-                    conversationId={conversationId}
-                    userId={session?.userId}
-                    sync={sync}
-                  />
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
-      {through !== undefined || newMessages > 0 ? (
-        <button
-          type="button"
-          className={styles.jumpNotice}
-          onClick={() => {
-            if (through !== undefined) {
-              setHistoryWindows((current) => ({
-                ...current,
-                [conversationId]: { limit: RECENT_MESSAGES },
-              }));
-              previous.current = null;
-              setPositionedConversation(null);
-              positions.current.delete(conversationId);
-            } else {
-              virtualizer.scrollToIndex(items.length - 1, { align: "end" });
+        {scrolledUp || newMessages > 0 || through !== undefined ? (
+          <button
+            type="button"
+            className={styles.jumpBottom}
+            aria-label={
+              newMessages > 0
+                ? `К последним сообщениям · Новые сообщения: ${newMessages}`
+                : "К последним сообщениям"
             }
-            setNewMessages(0);
-          }}
-        >
-          {through !== undefined
-            ? "К последним сообщениям"
-            : `Новые сообщения · ${newMessages}`}
-        </button>
-      ) : null}
-      {menu ? (
+            onClick={() => {
+              nearBottom.current = true;
+              setScrolledUp(false);
+              setNewMessages(0);
+              positions.current.delete(conversationId);
+              if (through !== undefined) {
+                setHistoryWindows((current) => ({
+                  ...current,
+                  [conversationId]: { limit: RECENT_MESSAGES },
+                }));
+                previous.current = null;
+                setPositionedConversation(null);
+              } else if (items.length > 0) {
+                virtualizer.scrollToIndex(items.length - 1, { align: "end" });
+                requestAnimationFrame(() => {
+                  if (nearBottom.current && items.length > 0) {
+                    virtualizer.scrollToIndex(items.length - 1, { align: "end" });
+                  }
+                });
+              }
+            }}
+          >
+            <Icon name="down" size={20} />
+            {newMessages > 0 ? (
+              <span className={styles.jumpBadge}>{newMessages}</span>
+            ) : null}
+          </button>
+        ) : null}
+      </div>
+      {menu && menuMessage && !(!menu.message.deletedAt && menuMessage.deletedAt) ? (
         <MessageContextMenu
           anchor={menu.anchor}
           quote={menu.quote}
-          message={menu.message}
+          message={menuMessage}
           conversationId={conversationId}
           userId={session?.userId}
           readOnly={readOnly}

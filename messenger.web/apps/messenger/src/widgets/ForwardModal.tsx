@@ -61,6 +61,17 @@ function ForwardDialog() {
     setPending(true);
     setError(null);
     try {
+      const source = await db.messages.get(forward.localId);
+      if (
+        !source ||
+        source.accountKey !== accountKey ||
+        source.conversationId !== forward.conversationId ||
+        source.serverId !== forward.serverId ||
+        source.deletedAt
+      ) {
+        setError("Исходное сообщение недоступно");
+        return;
+      }
       if (http) {
         const policy = await http.get<{ allowForwarding: boolean }>(
           `/v1/conversations/${targetId}/policy`,
@@ -72,12 +83,16 @@ function ForwardDialog() {
       }
       await sendMessage(db, accountKey, {
         conversationId: targetId,
-        content: forward.preview,
+        // The preview is temporary. Only the server can create destination
+        // media IDs and resolve the original author from the source message.
+        content: source.content || "Пересланное сообщение",
         authorId: session.userId,
         forwardedFrom: {
           conversationId: forward.conversationId,
           messageId: forward.serverId,
-          text: forward.preview,
+          authorId: source.forwardedFrom
+            ? source.forwardedFrom.authorId
+            : source.authorId,
         },
       });
       sync?.requestFlush();
@@ -102,10 +117,12 @@ function ForwardDialog() {
     >
       <div className={styles.forwardBody}>
         <h2 id="forward-title">Переслать сообщение</h2>
-        <p className={styles.preview}>{forward.preview}</p>
+        <p className={styles.preview}>
+          {maskSpoilers(stripMarkdown(forward.preview)) || "Пересланное сообщение"}
+        </p>
         {recipient ? (
           <>
-            <p>Получатель — {recipient.title}</p>
+            <p>Получатель — {chatTitle(recipient)}</p>
             {recipient.hasExternalMembers !== false || recipient.isGuest ? (
               <p>
                 Внешние участники могут увидеть текст. Заявки открываются по правам

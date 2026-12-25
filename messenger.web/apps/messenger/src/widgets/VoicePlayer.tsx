@@ -48,6 +48,12 @@ export function VoicePlayer({
   useEffect(
     () => () => {
       loading.current?.abort();
+      const audio = audioRef.current;
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      }
       if (ownedObjectUrl.current) URL.revokeObjectURL(ownedObjectUrl.current);
       ownedObjectUrl.current = null;
       assignedSrc.current = null;

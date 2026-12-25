@@ -134,15 +134,38 @@ class SqlAlchemyMediaRepository(SqlAlchemyRepository[MediaAsset, MediaAssetOrm])
             )
         await self._session.flush()
 
+    async def sync_message_links(self, *, message_id: UUID, asset_ids: list[UUID]) -> None:
+        await self._session.execute(delete(MessageMediaOrm).where(MessageMediaOrm.message_id == message_id))
+        if asset_ids:
+            await self.link_to_message(message_id=message_id, asset_ids=asset_ids)
+        else:
+            await self._session.flush()
+
     async def get_attached_message_seq(self, asset_id: UUID) -> int | None:
         stmt = (
             select(MessageOrm.created_seq)
             .join(MessageMediaOrm, MessageMediaOrm.message_id == MessageOrm.id)
-            .where(MessageMediaOrm.asset_id == asset_id)
+            .where(
+                MessageMediaOrm.asset_id == asset_id,
+                MessageOrm.deleted_at.is_(None),
+            )
             .order_by(MessageOrm.created_seq.desc())
             .limit(1)
         )
         return await self._session.scalar(stmt)
+
+    async def is_deleted_message_media(self, asset_id: UUID) -> bool:
+        has_any_link = select(MessageMediaOrm.message_id).where(MessageMediaOrm.asset_id == asset_id).exists()
+        has_live_link = (
+            select(MessageMediaOrm.message_id)
+            .join(MessageOrm, MessageOrm.id == MessageMediaOrm.message_id)
+            .where(
+                MessageMediaOrm.asset_id == asset_id,
+                MessageOrm.deleted_at.is_(None),
+            )
+            .exists()
+        )
+        return bool(await self._session.scalar(select(has_any_link & ~has_live_link)))
 
     async def get_gallery_position(
         self,

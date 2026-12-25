@@ -166,7 +166,7 @@ async def get_media_content(
     conversation_repository: ConversationRepositoryDep,
     membership_repository: MembershipRepositoryDep,
     storage: S3ClientDep,
-    role: Literal["original", "preview"] = "original",
+    role: Literal["original", "thumbnail", "preview"] = "original",
 ) -> StreamingResponse:
     asset, media_object = await commands.require_accessible_object(
         asset_id,
@@ -176,7 +176,7 @@ async def get_media_content(
         conversation_repository=conversation_repository,
         membership_repository=membership_repository,
     )
-    preview = media_object.role is MediaObjectRole.PREVIEW
+    preview = media_object.role in {MediaObjectRole.PREVIEW, MediaObjectRole.THUMBNAIL}
     return StreamingResponse(
         storage.download_stream(media_object.key),
         media_type=media_object.content_type if preview else asset.content_type,

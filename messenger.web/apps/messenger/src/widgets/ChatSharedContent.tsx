@@ -1,8 +1,11 @@
 import { extractBlocks, type components } from "@dio/messenger-core";
 import { Button, Icon } from "@dio/messenger-ui";
 import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
+import { useAuth } from "../app/providers/AuthProvider.js";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
+import { useProfiles, userLabel } from "../features/conversation/profiles.js";
 import { ChatDialog } from "./ChatDialog.js";
 import { MessageMedia } from "./MessageMedia.js";
 import { MediaViewer, type MediaSelection } from "./MediaViewer.js";
@@ -84,8 +87,18 @@ function SharedAlbum({
   category: Category;
   onClose: () => void;
 }) {
-  const { http, accountKey } = useRuntime();
+  const { http, db, accountKey } = useRuntime();
+  const { session } = useAuth();
   const [media, setMedia] = useState<MediaSelection>();
+  const locallyDeletedIds = useLiveQuery(async () => {
+    if (!db || !accountKey) return new Set<string>();
+    const deleted = await db.messages
+      .where("[accountKey+conversationId]")
+      .equals([accountKey, conversationId])
+      .filter((m) => !!m.deletedAt && !!m.serverId)
+      .toArray();
+    return new Set(deleted.map((m) => m.serverId!));
+  }, [db, accountKey, conversationId]);
   const messages = useInfiniteQuery({
     queryKey: ["chat-shared-content", accountKey, conversationId, threadId],
     enabled: !!http,
@@ -102,7 +115,7 @@ function SharedAlbum({
     getNextPageParam: (page) => (page.length === 50 ? page[0]?.createdSeq : undefined),
   });
   const rows = (messages.data?.pages.flat() ?? [])
-    .filter((m) => !m.deletedAt)
+    .filter((m) => !m.deletedAt && !locallyDeletedIds?.has(m.id))
     .sort((a, b) => b.createdSeq - a.createdSeq);
   const blocks = rows.flatMap((message) =>
     extractBlocks(message.content).map((block, index) => ({
@@ -120,13 +133,28 @@ function SharedAlbum({
   ];
   const assets = useQueries({
     queries: assetIds.map((id) => ({
-      queryKey: ["media-metadata", id],
-      enabled: !!http,
+      queryKey: ["media-metadata", accountKey, id],
+      enabled: !!http && !!id,
       staleTime: 30_000,
       queryFn: () => http!.get<Asset>("/v1/media/" + id),
     })),
   });
   const byId = new Map(assetIds.map((id, index) => [id, assets[index]?.data]));
+  const visibleSenderIds: string[] = [];
+  for (const { message, block } of blocks) {
+    if (category === "link" || block.type !== "media") continue;
+    const asset = byId.get(block.assetId);
+    const mime = asset?.contentType.split("/")[0];
+    const kind =
+      block.presentation !== "file" &&
+      (mime === "image" || mime === "video" || mime === "audio")
+        ? mime
+        : "file";
+    if (asset && kind === category) {
+      visibleSenderIds.push(message.senderId);
+    }
+  }
+  const profiles = useProfiles(visibleSenderIds);
   const groups = new Map<string, React.ReactNode[]>();
   for (const { message, block, key } of blocks) {
     const sentAt = Date.parse(message.createdAt);
@@ -169,7 +197,10 @@ function SharedAlbum({
                   messageId: message.id,
                   conversationId,
                   sentAt,
-                  authorName: "Участник",
+                  authorName:
+                    message.senderId === session?.userId
+                      ? "Вы"
+                      : userLabel(profiles.get(message.senderId)),
                 })
               }
             />

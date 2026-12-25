@@ -1,5 +1,5 @@
 import type { Conversation, HttpClient, MessengerDatabase } from "@dio/messenger-core";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../app/providers/AuthProvider.js";
 import { useRuntime } from "../../app/providers/RuntimeProvider.js";
 import { getRuntimeConfig } from "../../app/runtimeConfig.js";
@@ -62,10 +62,34 @@ export function chatTitle(chat?: Conversation | null) {
   return chat?.kind === "direct" ? "Личный чат" : "Беседа";
 }
 
-export function useProfiles(ids: (string | undefined)[], refreshOnOpen = false) {
-  const { desk, accountKey } = useRuntime();
+export function mentionHandle(profile: Profile) {
+  const handle = profile.username?.trim() || profile.email?.split("@")[0];
+  return handle && /^[\p{L}\p{N}_.-]+$/u.test(handle) && !/[.-]$/.test(handle)
+    ? handle
+    : profile.id;
+}
+
+// A large group's participant list should not saturate Desk or the connection pool.
+const waiting: Array<() => void> = [];
+let slots = 6;
+
+async function loadProfile(desk: HttpClient, path: string, signal: AbortSignal) {
+  if (slots > 0) slots--;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    signal.throwIfAborted();
+    return fromDesk(await desk.request<DeskUser>(path, { signal }));
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else slots++;
+  }
+}
+
+export function useProfileResults(ids: (string | undefined)[], refreshOnOpen = false) {
+  const { db, desk, accountKey } = useRuntime();
   const { session } = useAuth();
-  const unique = [...new Set(ids.filter((id): id is string => !!id))];
+  const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
   const results = useQueries({
     queries: unique.map((id) => ({
       queryKey: ["desk-profile", accountKey, id],
@@ -73,21 +97,53 @@ export function useProfiles(ids: (string | undefined)[], refreshOnOpen = false) 
       staleTime: refreshOnOpen ? 0 : 120_000,
       refetchOnWindowFocus: id === session?.userId ? ("always" as const) : true,
       retry: false,
-      queryFn: async () =>
-        fromDesk(
-          await desk!.get<DeskUser>(
-            id === session?.userId
-              ? "/api/v1/users/me"
-              : `/api/v1/users/${encodeURIComponent(id)}`,
-          ),
-        ),
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const profile = await loadProfile(
+          desk!,
+          id === session?.userId
+            ? "/api/v1/users/me"
+            : `/api/v1/users/${encodeURIComponent(id)}`,
+          signal,
+        );
+        if (db && accountKey && !signal.aborted && profile.id === id) {
+          // Keep only what is needed to render names and mentions offline.
+          void db.profiles.put({
+            accountKey,
+            id,
+            fullName: userLabel(profile),
+            username: profile.username?.trim() || undefined,
+          }).catch(() => undefined);
+        }
+        return profile;
+      },
     })),
   });
-  return new Map(
-    results.flatMap((result) =>
-      result.data ? [[result.data.id, result.data] as const] : [],
-    ),
-  );
+  const local = useQuery({
+    queryKey: ["offline-profiles", accountKey, unique],
+    enabled: !!db && !!accountKey && results.some((result) => !result.data),
+    networkMode: "always",
+    placeholderData: (prev) => prev,
+    staleTime: 0,
+    gcTime: 60_000,
+    retry: false,
+    queryFn: () => db!.profiles.bulkGet(unique.map((id) => [accountKey!, id])),
+  });
+  const profiles = new Map<string, Profile>();
+  for (const row of local.data ?? []) {
+    if (row && row.accountKey === accountKey) profiles.set(row.id, row);
+  }
+  for (const { data } of results) {
+    if (data) profiles.set(data.id, data);
+  }
+  return {
+    profiles,
+    loading: local.isFetching || results.some((result) => result.isLoading),
+    incomplete: profiles.size < unique.length,
+  };
+}
+
+export function useProfiles(ids: (string | undefined)[], refreshOnOpen = false) {
+  return useProfileResults(ids, refreshOnOpen).profiles;
 }
 
 export interface ChatDto {

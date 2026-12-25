@@ -31,3 +31,8 @@ class MessageContentInvalidError(ApplicationError):
 class MessageEditWindowExpiredError(ApplicationError):
     status_code = HTTPStatus.CONFLICT
     error_code = "message_edit_window_expired"
+
+
+class MessageRevisionConflictError(ApplicationError):
+    status_code = HTTPStatus.CONFLICT
+    error_code = "message_revision_conflict"
