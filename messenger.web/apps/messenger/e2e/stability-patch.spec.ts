@@ -319,7 +319,9 @@ test.describe("1. Member Removal Flow", () => {
       page.getByRole("heading", { name: "Дежурная смена" }),
     ).toBeVisible();
     await expect(
-      page.getByText("Проверяем доступ к VPN.", { exact: true }),
+      page
+        .getByRole("region", { name: "История сообщений" })
+        .getByText("Проверяем доступ к VPN.", { exact: true }),
     ).toBeVisible();
     await expect.poll(() => !!socket).toBe(true);
 
