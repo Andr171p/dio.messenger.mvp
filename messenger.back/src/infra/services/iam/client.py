@@ -48,6 +48,10 @@ class InviteCatalogUser(BaseModel):
     principal_kind: PrincipalKind
 
 
+_MAX_SEARCH_UPSTREAM_PAGES = 20
+_UPSTREAM_FETCH_SIZE = 100
+
+
 class SrvIamClient:
     def __init__(self, config: SrvIamConfig) -> None:
         self._config = config
@@ -101,48 +105,68 @@ class SrvIamClient:
         """Каталог пользователей Desk для invite (прокси к GET /api/v1/users)."""
 
         headers = {"Authorization": f"Bearer {token}"}
-        params: dict[str, str | int] = {"page": page, "size": size}
-        if query:
-            params["q"] = query
-            params["search"] = query
-
-        async with (
-            self._get_session() as session,
-            session.get("/api/v1/users", headers=headers, params=params) as response,
-        ):
-            if response.status == HTTPStatus.UNAUTHORIZED:
-                raise UnauthorizedError("Invalid or expired access token.")
-            response.raise_for_status()
-            data = await response.json()
-
-        page_data = _DeskUserPage.model_validate(data if isinstance(data, dict) else {"items": data})
         needle = (query or "").strip().lower()
+        skip = (page - 1) * size
+        target_count = skip + size
+        fetch_size = max(size, _UPSTREAM_FETCH_SIZE)
         results: list[InviteCatalogUser] = []
-        for item in page_data.items:
-            if not item.is_active:
-                continue
-            if needle:
-                haystacks = [
-                    item.email.lower(),
-                    (item.full_name or "").lower(),
-                    (item.username or "").lower(),
-                ]
-                if not any(needle in value for value in haystacks):
-                    continue
-            roles = frozenset(item.roles)
-            results.append(
-                InviteCatalogUser(
-                    id=item.id,
-                    email=item.email,
-                    full_name=item.full_name,
-                    username=item.username,
-                    avatar_url=item.avatar_url,
-                    roles=roles,
-                    counterparty_id=item.counterparty_id,
-                    principal_kind=principal_kind_from_roles(roles),
-                )
-            )
-        return results
+        seen_ids: set[UUID] = set()
+
+        async with self._get_session() as session:
+            for upstream_page in range(1, _MAX_SEARCH_UPSTREAM_PAGES + 1):
+                params: dict[str, str | int] = {"page": upstream_page, "size": fetch_size}
+                if needle:
+                    params["q"] = needle
+                    params["search"] = needle
+
+                async with session.get("/api/v1/users", headers=headers, params=params) as response:
+                    if response.status == HTTPStatus.UNAUTHORIZED:
+                        raise UnauthorizedError("Invalid or expired access token.")
+                    response.raise_for_status()
+                    data = await response.json()
+
+                page_data = _DeskUserPage.model_validate(data if isinstance(data, dict) else {"items": data})
+                new_seen = 0
+                for item in page_data.items:
+                    if item.id in seen_ids:
+                        continue
+                    seen_ids.add(item.id)
+                    new_seen += 1
+                    if not item.is_active:
+                        continue
+                    if needle:
+                        haystacks = [
+                            item.email.lower(),
+                            (item.full_name or "").lower(),
+                            (item.username or "").lower(),
+                        ]
+                        if not any(needle in value for value in haystacks):
+                            continue
+                    roles = frozenset(item.roles)
+                    results.append(
+                        InviteCatalogUser(
+                            id=item.id,
+                            email=item.email,
+                            full_name=item.full_name,
+                            username=item.username,
+                            avatar_url=item.avatar_url,
+                            roles=roles,
+                            counterparty_id=item.counterparty_id,
+                            principal_kind=principal_kind_from_roles(roles),
+                        )
+                    )
+
+                if (
+                    len(results) >= target_count
+                    or isinstance(data, list)
+                    or not page_data.items
+                    or len(page_data.items) < fetch_size
+                    or new_seen == 0
+                    or (page_data.total is not None and upstream_page * fetch_size >= page_data.total)
+                ):
+                    break
+
+        return results[skip : skip + size]
 
     async def close(self) -> None:
         if self._session is None or self._session.closed:

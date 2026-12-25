@@ -1,7 +1,7 @@
 import { HttpError } from "@dio/messenger-core";
 import { Avatar, Button, Input } from "@dio/messenger-ui";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../app/providers/AuthProvider.js";
 import { useRuntime } from "../app/providers/RuntimeProvider.js";
 import {
@@ -31,24 +31,63 @@ function NewChatForm() {
   const [avatar, setAvatar] = useState<string>();
   const [invalid, setInvalid] = useState(false);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selected, setSelected] = useState<Profile[]>([]);
   const [profile, setProfile] = useState<Profile>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const trimmedQuery = query.trim();
+  useEffect(() => {
+    if (!trimmedQuery) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmedQuery), 200);
+    return () => window.clearTimeout(timer);
+  }, [trimmedQuery]);
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [step, query]);
+  useEffect(() => {
+    if (step === "members") {
+      document.getElementById("directory-search")?.focus();
+    }
+  }, [step]);
   const directory = useInfiniteQuery({
-    queryKey: ["directory", accountKey, query.trim()],
+    queryKey: ["directory", accountKey, debouncedQuery],
     enabled: !!http && step !== "details",
     initialPageParam: 1,
+    placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) =>
       http!.get<Profile[]>(
-        `/v1/directory/users?size=30&page=${pageParam}&q=${encodeURIComponent(query.trim())}`,
+        `/v1/directory/users?size=30&page=${pageParam}&q=${encodeURIComponent(debouncedQuery)}`,
       ),
     getNextPageParam: (last, pages) =>
       last.length === 30 ? pages.length + 1 : undefined,
   });
-  const users =
-    directory.data?.pages.flat().filter((user) => user.id !== session?.userId) ?? [];
+  const users = useMemo(() => {
+    const seen = new Set<string>();
+    const needle = trimmedQuery.toLowerCase();
+    const list: Profile[] = [];
+    for (const user of directory.data?.pages.flat() ?? []) {
+      if (user.id === session?.userId || seen.has(user.id)) continue;
+      if (needle) {
+        const haystacks = [userLabel(user), user.username, user.email];
+        if (!haystacks.some((value) => value?.toLowerCase().includes(needle))) {
+          continue;
+        }
+      }
+      seen.add(user.id);
+      list.push(user);
+    }
+    return list;
+  }, [directory.data, session?.userId, trimmedQuery]);
+  const searching =
+    directory.isFetching &&
+    !directory.isFetchingNextPage &&
+    (directory.isPlaceholderData || debouncedQuery !== trimmedQuery);
   function next() {
     if (!title.trim()) {
       setInvalid(true);
@@ -57,6 +96,7 @@ function NewChatForm() {
     }
     setStep("members");
     setQuery("");
+    setDebouncedQuery("");
     setError("");
   }
   async function create() {
@@ -106,6 +146,7 @@ function NewChatForm() {
                   setStep(mode);
                   setError("");
                   setQuery("");
+                  setDebouncedQuery("");
                 }}
               >
                 {mode === "direct" ? "Личный" : "Группа"}
@@ -186,6 +227,7 @@ function NewChatForm() {
         ) : (
           <>
             <Input
+              id="directory-search"
               aria-label="Поиск пользователя"
               placeholder="Имя, логин или почта"
               value={query}
@@ -207,20 +249,35 @@ function NewChatForm() {
                 ))}
               </div>
             )}
-            {directory.isPending ? (
+            {directory.isPending && !users.length ? (
               <p role="status">Загружаем контакты…</p>
             ) : directory.isError ? (
               <p role="status">Не удалось загрузить контакты. Проверьте подключение.</p>
+            ) : searching ? (
+              <p role="status">Ищем контакты…</p>
             ) : (
               !users.length && (
                 <p role="status">
-                  {query
+                  {trimmedQuery
                     ? "По этому запросу никого не нашли."
                     : "Доступных контактов пока нет."}
                 </p>
               )
             )}
-            <ul className={styles.users}>
+            <ul
+              ref={listRef}
+              className={styles.users}
+              onScroll={(event) => {
+                const el = event.currentTarget;
+                if (
+                  el.scrollHeight - el.clientHeight - el.scrollTop < 60 &&
+                  directory.hasNextPage &&
+                  !directory.isFetchingNextPage
+                ) {
+                  void directory.fetchNextPage();
+                }
+              }}
+            >
               {users.map((user) => {
                 const checked = selected.some((u) => u.id === user.id);
                 return (
