@@ -219,7 +219,10 @@ export function MessageTimeline() {
         (row.contentBlocks.includes('"image"') ||
           row.contentBlocks.includes('"video"') ||
           row.contentBlocks.includes('"image/') ||
-          row.contentBlocks.includes('"video/'))
+          row.contentBlocks.includes('"video/') ||
+          (row.contentBlocks.includes('"type":"media"') &&
+            !row.contentBlocks.includes('"presentation":"file"') &&
+            !row.contentBlocks.includes('"presentation":"voice"')))
       ) {
         return 260;
       }
@@ -274,6 +277,19 @@ export function MessageTimeline() {
       } else if (count > 0) setNewMessages((value) => value + count);
     }
   }, [conversationId, items, target, virtualizer]);
+
+  const totalSize = virtualizer.getTotalSize();
+  useLayoutEffect(() => {
+    if (!conversationId || !items.length || target || through !== undefined) return;
+    if (!nearBottom.current) return;
+    const root = parentRef.current;
+    if (!root) return;
+    const distance = root.scrollHeight - root.clientHeight - root.scrollTop;
+    if (distance > 1) {
+      root.scrollTop = root.scrollHeight - root.clientHeight;
+      setScrolledUp(false);
+    }
+  }, [conversationId, items.length, target, through, totalSize]);
 
   const targetIndex = target
     ? items.findIndex(
