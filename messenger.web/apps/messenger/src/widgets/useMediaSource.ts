@@ -147,7 +147,12 @@ export function useMediaSource(
     gcTime: binaryCacheMs,
     retry: false,
     queryFn: ({ signal }) =>
-      http!.request<Blob>("/v1/media/" + assetId + "/content?role=" + role, {
+      http!.request<Blob>(
+        "/v1/media/" +
+          assetId +
+          "/content" +
+          (role === "original" ? "" : "?role=" + role),
+        {
         responseType: "blob",
         timeoutMs: 90_000,
         signal,
