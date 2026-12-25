@@ -12,7 +12,7 @@ import { useUiStore } from "../stores/uiStore.js";
 import { MessageReaders } from "../features/read/MessageReaders.js";
 import styles from "./MessageTimeline.module.css";
 
-const MENU_REACTIONS = ["❤️", "👍", "👎", "😂", "🔥", "🎉", "🤝", "👀"];
+const MENU_REACTIONS = ["❤️", "👍", "👎", "😂", "🔥", "🎉", "🤝", "👀", "🤡"];
 
 export function MessageContextMenu(props: {
   anchor: DOMRect;
