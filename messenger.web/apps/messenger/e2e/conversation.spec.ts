@@ -1465,16 +1465,28 @@ test("открывает изображение внутри чата и воз�
   const caption = page.getByText("Подпись к логотипу", { exact: true });
   await expect(caption).toBeVisible();
   await expect(opener.getByRole("img")).toHaveAttribute("width", "1024");
-  const imageBounds = (await opener.boundingBox())!;
-  expect(imageBounds.width).toBeGreaterThan(300);
+  const history = page.getByRole("region", { name: "История сообщений" });
+  // After the image grows past the virtualizer estimate, the timeline pins to
+  // the bottom on a later frame. Measure only once that scroll has settled.
+  await expect
+    .poll(() =>
+      history.evaluate(
+        (root) => root.scrollHeight - root.clientHeight - root.scrollTop,
+      ),
+    )
+    .toBeLessThan(2);
   const bubble = page.locator(".dio-message-text").filter({ has: opener });
-  const bubbleBounds = (await bubble.boundingBox())!;
-  expect(imageBounds.x).toBeCloseTo(bubbleBounds.x, 0);
-  expect(imageBounds.width).toBeCloseTo(bubbleBounds.width, 0);
-  const captionBounds = (await caption.boundingBox())!;
-  const timeBounds = (await bubble.locator("time").boundingBox())!;
-  expect(captionBounds.y).toBeGreaterThanOrEqual(imageBounds.y + imageBounds.height);
-  expect(timeBounds.y).toBeLessThan(captionBounds.y + captionBounds.height);
+  await expect(async () => {
+    const imageBounds = (await opener.boundingBox())!;
+    const bubbleBounds = (await bubble.boundingBox())!;
+    const captionBounds = (await caption.boundingBox())!;
+    const timeBounds = (await bubble.locator("time").boundingBox())!;
+    expect(imageBounds.width).toBeGreaterThan(300);
+    expect(imageBounds.x).toBeCloseTo(bubbleBounds.x, 0);
+    expect(imageBounds.width).toBeCloseTo(bubbleBounds.width, 0);
+    expect(captionBounds.y).toBeGreaterThanOrEqual(imageBounds.y + imageBounds.height);
+    expect(timeBounds.y).toBeLessThan(captionBounds.y + captionBounds.height);
+  }).toPass();
   await opener.click();
   const viewer = page.getByRole("dialog", { name: "Предпросмотр preview.png" });
   await expect(viewer.getByRole("img")).toHaveAttribute("src", /^blob:/);
