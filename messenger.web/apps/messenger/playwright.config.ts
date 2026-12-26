@@ -8,6 +8,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
+  retries: process.env.CI ? 2 : 0,
   use: {
     baseURL: staging ?? baseURL,
     trace: staging ? "off" : "on-first-retry",
