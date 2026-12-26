@@ -102,6 +102,7 @@ function ConversationComposer({
   const [hydrated, setHydrated] = useState(false);
   const [attachments, setAttachments] = useState<Attachments>([]);
   const stagedJobs = useRef(new Map<File, string>());
+  const pendingFiles = useRef<File[]>([]);
   const [stagedUploadIds, setStagedUploadIds] = useState<ReadonlyMap<File, string>>(
     () => new Map(),
   );
@@ -410,14 +411,15 @@ function ConversationComposer({
   }
 
   function addFiles(files: File[]) {
-    if (
-      !files.length ||
-      !media ||
-      disabled ||
-      editingId ||
-      policy?.allowAttachments === false
-    )
-      return false;
+    if (!files.length) return false;
+    // The hidden file input is already in the DOM while the draft is hydrating.
+    // Queue those files instead of dropping them: WebKit can deliver the change
+    // event before the composer becomes enabled.
+    if (!hydrated || !media) {
+      pendingFiles.current.push(...files);
+      return true;
+    }
+    if (disabled || editingId || policy?.allowAttachments === false) return false;
     const limit = policy?.maxAttachmentBytes ?? Infinity;
     const available = Math.max(0, maxFiles - savedMedia.length - selectedFiles.length);
     const valid = files.filter((file) => file.size <= limit);
@@ -446,11 +448,21 @@ function ConversationComposer({
     return true;
   }
 
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+  useEffect(() => {
+    if (!hydrated || !media || pendingFiles.current.length === 0) return;
+    const queued = pendingFiles.current;
+    pendingFiles.current = [];
+    addFilesRef.current(queued);
+  }, [hydrated, media]);
+
   function closeAttachmentDialog() {
     setAttachmentDialogOpen(false);
     setSelectedFiles([]);
     setSelectionError(null);
     setStagedUploadIds(new Map());
+    pendingFiles.current = [];
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }
 
@@ -616,7 +628,7 @@ function ConversationComposer({
               replyToId: currentReply.serverId,
               replyPreview: replyTargetDeleted
                 ? "Сообщение удалено"
-                : (liveReplyTarget?.content || currentReply.preview || undefined),
+                : liveReplyTarget?.content || currentReply.preview || undefined,
               quoteText: replyTargetDeleted ? undefined : currentReply.quoteText,
             }
           : {}),
@@ -771,7 +783,7 @@ function ConversationComposer({
               replyToId: currentReply.serverId,
               replyPreview: replyTargetDeleted
                 ? "Сообщение удалено"
-                : (liveReplyTarget?.content || currentReply.preview || undefined),
+                : liveReplyTarget?.content || currentReply.preview || undefined,
               quoteText: replyTargetDeleted ? undefined : currentReply.quoteText,
             }
           : {}),
@@ -1081,7 +1093,8 @@ function ConversationComposer({
                     /@[\p{L}\p{N}_.-]*$/u.exec(text.slice(0, selStart))?.[0].length ??
                     0;
                 }
-                const remainingText = text.slice(0, selStart) + " " + text.slice(selEnd);
+                const remainingText =
+                  text.slice(0, selStart) + " " + text.slice(selEnd);
                 const activeMentions = new Set(
                   remainingText
                     .match(/@[\p{L}\p{N}_.-]+/gu)
@@ -1190,6 +1203,7 @@ function ConversationComposer({
             type="file"
             hidden
             multiple
+            disabled={attachDisabled}
             onChange={(event) => onAttach(event.currentTarget)}
           />
           <span {...hoverTool("attach", attachDisabled)}>

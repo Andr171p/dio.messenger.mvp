@@ -376,6 +376,7 @@ test("мгновенно закрывает диалог вложений и з�
   });
   await page.goto("/");
   await page.getByRole("button", { name: /Дежурная смена/ }).click();
+  await expect(page.getByRole("textbox", { name: "Текст сообщения" })).toBeEnabled();
   const complete = page.waitForRequest((request) =>
     request.url().endsWith("/complete"),
   );
@@ -385,6 +386,7 @@ test("мгновенно закрывает диалог вложений и з�
     buffer: Buffer.from("test fixture"),
   });
   const dialog = page.getByRole("dialog", { name: "Отправить вложения" });
+  await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Отправить", exact: true }).click();
   // Диалог закрывается сразу, а сообщение со спиннером отмены уже видно в ленте.
   await expect(dialog).toHaveCount(0);
