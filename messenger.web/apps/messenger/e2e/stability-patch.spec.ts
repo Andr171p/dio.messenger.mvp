@@ -1,4 +1,10 @@
-import { devices, expect, test, type BrowserContext, type WebSocketRoute } from "@playwright/test";
+import {
+  devices,
+  expect,
+  test,
+  type BrowserContext,
+  type WebSocketRoute,
+} from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
 test.use({ serviceWorkers: "block" });
@@ -265,8 +271,98 @@ test.describe("1. Member Removal Flow", () => {
     await expect(
       mentionsList.getByRole("option", { name: /Ольга Кузнецова/ }),
     ).toBeVisible();
+    await expect(mentionsList.getByRole("option", { name: /Иван Петров/ })).toHaveCount(
+      0,
+    );
+  });
+
+  test("владелец удаляет участника из профиля группы", async ({ page }) => {
+    let members = [
+      { principalId: userId, role: "owner", historyFromSeq: 1 },
+      { principalId: ivanId, role: "member", historyFromSeq: 1 },
+      { principalId: olgaId, role: "member", historyFromSeq: 1 },
+    ];
+    let deletedMemberId: string | null = null;
+
+    await page.route(`**/v1/conversations/${chatId}/members`, (route) =>
+      route.fulfill({ json: members }),
+    );
+    await page.route(`**/v1/conversations/${chatId}/members/*`, (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      const url = new URL(route.request().url());
+      deletedMemberId = url.pathname.split("/").pop() ?? null;
+      members = members.filter((m) => m.principalId !== deletedMemberId);
+      return route.fulfill({ status: 204 });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.getByRole("button", { name: /Дежурная смена/ }).click();
+    await page
+      .getByRole("button", { name: "Информация о беседе Дежурная смена" })
+      .click();
+
+    const infoDialog = page.getByRole("dialog", { name: "Информация о группе" });
+    await infoDialog.getByRole("button", { name: /Иван Петров/ }).click();
+
+    const profileDialog = page.getByRole("dialog", { name: "Профиль", exact: true });
     await expect(
-      mentionsList.getByRole("option", { name: /Иван Петров/ }),
+      profileDialog.getByRole("heading", { name: "Иван Петров" }),
+    ).toBeVisible();
+    await expect(
+      profileDialog.getByRole("button", { name: "Написать сообщение" }),
+    ).toBeVisible();
+    const removeBtn = profileDialog.getByRole("button", {
+      name: "Удалить из группы",
+    });
+    await expect(removeBtn).toBeVisible();
+
+    page.once("dialog", (confirmDialog) => {
+      expect(confirmDialog.type()).toBe("confirm");
+      expect(confirmDialog.message()).toBe("Удалить участника Иван Петров из группы?");
+      void confirmDialog.accept();
+    });
+    const deleteReq = page.waitForRequest(
+      (req) =>
+        req.method() === "DELETE" &&
+        req.url().endsWith(`/v1/conversations/${chatId}/members/${ivanId}`),
+    );
+    await removeBtn.click();
+    await deleteReq;
+
+    expect(deletedMemberId).toBe(ivanId);
+    await expect(profileDialog).toHaveCount(0);
+    await expect(infoDialog.getByRole("button", { name: /Иван Петров/ })).toHaveCount(
+      0,
+    );
+    await expect(
+      infoDialog.getByRole("heading", { name: "Участники · 2" }),
+    ).toBeVisible();
+  });
+
+  test("владелец не видит удаление в своём профиле группы", async ({ page }) => {
+    await page.route(`**/v1/conversations/${chatId}/members`, (route) =>
+      route.fulfill({
+        json: [
+          { principalId: userId, role: "owner", historyFromSeq: 1 },
+          { principalId: ivanId, role: "member", historyFromSeq: 1 },
+        ],
+      }),
+    );
+
+    await page.goto("/");
+    await page.getByRole("button", { name: /Дежурная смена/ }).click();
+    await page
+      .getByRole("button", { name: "Информация о беседе Дежурная смена" })
+      .click();
+
+    const infoDialog = page.getByRole("dialog", { name: "Информация о группе" });
+    await infoDialog.getByRole("button", { name: /Дежурный Инженер/ }).click();
+
+    const profileDialog = page.getByRole("dialog", { name: "Мой профиль" });
+    await expect(profileDialog.getByText("Дежурный Инженер")).toBeVisible();
+    await expect(
+      profileDialog.getByRole("button", { name: "Удалить из группы" }),
     ).toHaveCount(0);
   });
 
@@ -303,6 +399,15 @@ test.describe("1. Member Removal Flow", () => {
     await expect(
       infoDialog.getByRole("button", { name: /Удалить участника/ }),
     ).toHaveCount(0);
+
+    await olgaRow.click();
+    const profileDialog = page.getByRole("dialog", { name: "Профиль", exact: true });
+    await expect(
+      profileDialog.getByRole("button", { name: "Написать сообщение" }),
+    ).toBeVisible();
+    await expect(
+      profileDialog.getByRole("button", { name: "Удалить из группы" }),
+    ).toHaveCount(0);
   });
 
   test("исключённый участник мгновенно теряет открытый чат и запись в боковой панели по access.revoked", async ({
@@ -315,9 +420,7 @@ test.describe("1. Member Removal Flow", () => {
 
     await page.goto("/");
     await page.getByRole("button", { name: /Дежурная смена/ }).click();
-    await expect(
-      page.getByRole("heading", { name: "Дежурная смена" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Дежурная смена" })).toBeVisible();
     await expect(
       page
         .getByRole("region", { name: "История сообщений" })
@@ -335,12 +438,8 @@ test.describe("1. Member Removal Flow", () => {
     await expect(
       page.getByText("Выберите беседу, чтобы начать переписку."),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /Дежурная смена/ }),
-    ).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: /Вторая группа/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /Дежурная смена/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Вторая группа/ })).toBeVisible();
   });
 });
 
@@ -443,9 +542,9 @@ test("2. сохраняет профили отправителей офлайн
   await expect(
     page.locator("main").getByText("Переслано от: Анна Соколова", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.locator("main").getByText("Участник", { exact: true }),
-  ).toHaveCount(0);
+  await expect(page.locator("main").getByText("Участник", { exact: true })).toHaveCount(
+    0,
+  );
   await expect(
     page.locator("main").getByText("Переслано", { exact: true }),
   ).toHaveCount(0);
@@ -659,10 +758,7 @@ test("4. поддерживает @упоминания в группе из 30 
   const largeGroupMembers = Array.from({ length: 30 }, (_, index) => {
     const num = index + 1;
     const padded = String(num).padStart(2, "0");
-    const id =
-      num === 1
-        ? userId
-        : `00000000-0000-4000-8000-0000000000${padded}`;
+    const id = num === 1 ? userId : `00000000-0000-4000-8000-0000000000${padded}`;
     return {
       id,
       role: num === 1 ? "owner" : "member",
@@ -687,9 +783,7 @@ test("4. поддерживает @упоминания в группе из 30 
   });
 
   // Каталог приглашений возвращает пустой список — пикер обязан опираться на /members + профили.
-  await page.route("**/v1/directory/users*", (route) =>
-    route.fulfill({ json: [] }),
-  );
+  await page.route("**/v1/directory/users*", (route) => route.fulfill({ json: [] }));
   await page.route(`**/v1/conversations/${chatId}/members`, (route) =>
     route.fulfill({
       json: largeGroupMembers.map((m) => ({
@@ -1074,9 +1168,7 @@ test("6. показывает кнопку «К последним сообще�
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
   });
-  await expect(
-    history.getByText("Фотоотчёт №1", { exact: true }),
-  ).toBeInViewport();
+  await expect(history.getByText("Фотоотчёт №1", { exact: true })).toBeInViewport();
   for (const name of ["thumb-01.png", "thumb-05.png", "thumb-09.png"]) {
     await expect(
       history.getByRole("button", { name }).getByRole("img"),
@@ -1170,9 +1262,7 @@ test("7. на мобильном touch-устройстве долгое наж�
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Ответить" })).toBeVisible();
-    expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe(
-      "",
-    );
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
 
     // Отпускаем палец: браузер генерирует pointerup и синтетический click на элементе сообщения.
     await messageText.evaluate(
@@ -1203,9 +1293,7 @@ test("7. на мобильном touch-устройстве долгое наж�
       { x, y },
     );
 
-    expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe(
-      "",
-    );
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
     await expect(menu).toBeVisible();
     await expect(page.getByRole("toolbar", { name: "Реакции" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Ответить" })).toBeVisible();

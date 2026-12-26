@@ -615,6 +615,19 @@ export function ChatHeader() {
               initial={profile}
               onClose={() => setProfile(undefined)}
               onOpenChat={() => setInfoFor(undefined)}
+              groupRemoval={
+                conversation?.kind === "group" &&
+                role === "owner" &&
+                profile.id !== session?.userId
+                  ? {
+                      conversationId,
+                      onRemoved: () => {
+                        setProfile(undefined);
+                        refreshMembers();
+                      },
+                    }
+                  : undefined
+              }
             />
           )}
         </>

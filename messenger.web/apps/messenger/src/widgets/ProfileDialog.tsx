@@ -21,10 +21,15 @@ export function ProfileDialog({
   initial,
   onClose,
   onOpenChat = onClose,
+  groupRemoval,
 }: {
   initial: Profile;
   onClose: () => void;
   onOpenChat?: () => void;
+  groupRemoval?: {
+    conversationId: string;
+    onRemoved: () => void;
+  };
 }) {
   const { session } = useAuth();
   const { http, desk, db, accountKey, sync } = useRuntime();
@@ -125,6 +130,23 @@ export function ProfileDialog({
       setBusy(false);
     }
   }
+  async function removeFromGroup() {
+    if (!http || !groupRemoval || busy) return;
+    if (!window.confirm(`Удалить участника ${name} из группы?`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await http.request(
+        `/v1/conversations/${groupRemoval.conversationId}/members/${profile.id}`,
+        { method: "DELETE" },
+      );
+      groupRemoval.onRemoved();
+    } catch {
+      setError("Не удалось удалить участника.");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <ChatDialog title={own ? "Мой профиль" : "Профиль"} onClose={onClose} busy={busy}>
       <div className={styles.hero}>
@@ -170,9 +192,24 @@ export function ProfileDialog({
           <BlockedConversations />
         </>
       ) : (
-        <Button disabled={busy || !http} loading={busy} onClick={() => void message()}>
-          Написать сообщение
-        </Button>
+        <>
+          <Button
+            disabled={busy || !http}
+            loading={busy}
+            onClick={() => void message()}
+          >
+            Написать сообщение
+          </Button>
+          {groupRemoval && (
+            <Button
+              variant="secondary"
+              disabled={busy || !http}
+              onClick={() => void removeFromGroup()}
+            >
+              Удалить из группы
+            </Button>
+          )}
+        </>
       )}
       {error && (
         <p role="alert" className={styles.error}>
